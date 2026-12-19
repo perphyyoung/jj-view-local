@@ -7,6 +7,7 @@ import path from 'pathe';
 import type { Disposable, Event } from './host/events';
 import type { JjRepository } from './jj-repository';
 import type { JjRepositoryManager } from './jj-repository-manager';
+import { getRuntimeEnv, writeStderr } from './runtime-env';
 import { type FileStatLike, getFsPathFromUri, getUriParams, Uri } from './uri-utils';
 import { type InvalidationScope, VirtualFsUriTracker } from './virtual-fs-uri-tracker';
 
@@ -36,12 +37,12 @@ const WRITE_FLUSH_DEBOUNCE_MS = 100;
  * repo tests use when a write silently does not reach the target revision.
  */
 function debugEditEnabled(): boolean {
-    return process.env.JJ_VIEW_DEBUG_EDIT === '1';
+    return getRuntimeEnv('JJ_VIEW_DEBUG_EDIT') === '1';
 }
 
 function debugEdit(message: string): void {
     if (debugEditEnabled()) {
-        process.stderr.write(`[JjEditFsService] ${message}\n`);
+        writeStderr(`[JjEditFsService] ${message}\n`);
     }
 }
 
@@ -57,7 +58,7 @@ export class JjEditFsService implements Disposable {
     private _pendingWrites = new Map<string, JjEditFsPendingWrite[]>();
     private _activeWrites = new Map<string, JjEditFsPendingWrite[]>();
     private _isFlushing = false;
-    private _writeTimer: NodeJS.Timeout | undefined;
+    private _writeTimer: ReturnType<typeof setTimeout> | undefined;
     private _writeVersion = 0;
     private _isDisposed = false;
 

@@ -4,11 +4,11 @@
  */
 
 import { type AsyncSubscription, type BackendType, type Event, subscribe } from '@parcel/watcher';
-import { isWatchmanAvailable } from '../utils/binary-utils';
 import { toError } from '../utils/error-utils';
 import type { LoggerChannel } from '../utils/output-channel';
 import type { HostDisposable, HostEnvironment } from './host/host-environment';
 import type { HostWatcher, WatcherSubscription } from './host/host-system';
+import { getRuntimePlatform } from './runtime-env';
 import { Uri } from './uri-utils';
 
 export type DirectoryWatcherCallback = (events: Event[]) => void;
@@ -49,7 +49,7 @@ export class DirectoryWatcher implements HostDisposable {
     private _startPromise: Promise<void> | undefined;
     private _stopPromise: Promise<void> | undefined;
     private _reconnectPromise: Promise<void> | undefined;
-    private _reconnectTimeout: NodeJS.Timeout | undefined;
+    private _reconnectTimeout: ReturnType<typeof setTimeout> | undefined;
     private _isReconnecting = false;
     private _currentReconnectDelay: number;
     private _retryCount = 0;
@@ -84,12 +84,13 @@ export class DirectoryWatcher implements HostDisposable {
             if (options?.backend) {
                 return options.backend;
             }
-            if (await isWatchmanAvailable()) {
+            if (this.watcher?.isWatchmanAvailable && (await this.watcher.isWatchmanAvailable())) {
                 return 'watchman';
             }
+            const runtimePlatform = getRuntimePlatform();
             const platform =
                 this.host?.system?.platform ??
-                (typeof process !== 'undefined' ? (process.platform as 'win32' | 'darwin' | 'linux') : 'linux');
+                (runtimePlatform === 'win32' || runtimePlatform === 'darwin' ? runtimePlatform : 'linux');
             if (platform === 'win32') {
                 return 'windows';
             }

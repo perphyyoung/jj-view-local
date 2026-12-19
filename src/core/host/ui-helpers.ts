@@ -10,6 +10,7 @@ import { extractRevisions, extractUriFromArgs } from '../commands/command-utils'
 import type { JjRepository } from '../jj-repository';
 import type { JjRepositoryManager } from '../jj-repository-manager';
 import { JjService } from '../jj-service';
+import { getRuntimeEnv, getRuntimePlatform } from '../runtime-env';
 import { parseCommitDetailsUri, Uri } from '../uri-utils';
 import type { HostEnvironment, HostNavigation, HostUi } from './host-environment';
 
@@ -226,7 +227,7 @@ export async function showJjError(
         }
     }
 
-    if (!process.env.VITEST) {
+    if (!getRuntimeEnv('VITEST')) {
         console.error(fullMessage, error);
     }
     log?.error(fullMessage, error !== undefined ? toError(error) : undefined);
@@ -312,8 +313,9 @@ export function resolveRepository(
     const rootArg = options?.args?.[0];
     if (rootArg && typeof rootArg === 'object' && typeof (rootArg as { root?: unknown }).root === 'string') {
         const rootPath = (rootArg as { root: string }).root;
+        const platform = repositoryManager.host.system?.platform ?? getRuntimePlatform();
         const normalize = (value: string) =>
-            (process.platform === 'win32' ? value.replace(/\//g, '\\').toLowerCase() : value).replace(/[\\/]+$/, '');
+            (platform === 'win32' ? value.replace(/\//g, '\\').toLowerCase() : value).replace(/[\\/]+$/, '');
         const matched = repositoryManager.repositories.find(
             (repo) => normalize(repo.rootUri.fsPath) === normalize(rootPath),
         );

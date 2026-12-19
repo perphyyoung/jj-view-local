@@ -9,7 +9,7 @@ import type { HostDisposable } from './host/host-environment';
  * Ensures only one poll is running at a time and handles disposal.
  */
 export class Poller implements HostDisposable {
-    private _timer: NodeJS.Timeout | undefined;
+    private _timer: ReturnType<typeof setTimeout> | undefined;
     private _disposed = false;
     private _isPolling = false;
 

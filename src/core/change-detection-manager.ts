@@ -11,6 +11,7 @@ import { DirectoryWatcher } from './directory-watcher';
 import type { HostDisposable, HostEnvironment } from './host/host-environment';
 import type { JjService } from './jj-service';
 import { Poller } from './poller';
+import { getRuntimeEnv } from './runtime-env';
 
 /** Process-wide cache: `git config --get core.excludesFile` runs at most once per host. */
 let cachedGlobalExcludeFiles: Promise<string[]> | null = null;
@@ -80,7 +81,7 @@ export class ChangeDetectionManager implements HostDisposable {
     private _isActive = true;
     private lastExternalOpTime = 0;
     private _lastActiveRefreshTime = 0;
-    private _deferredRefreshTimeout: NodeJS.Timeout | undefined;
+    private _deferredRefreshTimeout: ReturnType<typeof setTimeout> | undefined;
     private _watchersWarmedUp = false;
 
     /** Throttle interval in milliseconds to prevent excessive repository snapshots on rapid window active events. */
@@ -705,7 +706,7 @@ export class ChangeDetectionManager implements HostDisposable {
     /** Global git ignore files: `core.excludesFile` (if configured) plus the XDG default. */
     private async resolveGlobalExcludeFiles(): Promise<string[]> {
         const files: string[] = [];
-        const home = process.env.USERPROFILE || process.env.HOME || '';
+        const home = getRuntimeEnv('USERPROFILE') || getRuntimeEnv('HOME') || '';
         const system = this.host.system;
         if (!system) {
             return files;

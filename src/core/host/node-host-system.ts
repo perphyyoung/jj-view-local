@@ -9,6 +9,7 @@ import * as fsPromises from 'node:fs/promises';
 import * as os from 'node:os';
 import { type BackendType, subscribe } from '@parcel/watcher';
 import path from 'pathe';
+import { isWatchmanAvailable } from '../../utils/binary-utils';
 import { setRealpathSyncResolver } from '../uri-utils';
 import {
     type FileStat,
@@ -167,6 +168,10 @@ export class NodeHostFs implements HostFs {
 }
 
 export class NodeHostWatcher implements HostWatcher {
+    async isWatchmanAvailable(): Promise<boolean> {
+        return isWatchmanAvailable();
+    }
+
     async watch(
         dirPath: string,
         callback: (err: Error | null, events: WatchEvent[]) => void,

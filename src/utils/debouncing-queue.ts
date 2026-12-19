@@ -40,7 +40,7 @@ interface ActiveExecution {
  */
 export class DebouncingQueue<TPayload = void> implements IDisposable {
     private _activeExecution: ActiveExecution | undefined;
-    private _timer: NodeJS.Timeout | undefined;
+    private _timer: ReturnType<typeof setTimeout> | undefined;
     private _multiplier = 1;
     private _disposed = false;
     private _pending: PendingBatch<TPayload> | undefined;

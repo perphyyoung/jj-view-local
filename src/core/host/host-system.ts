@@ -92,6 +92,8 @@ export interface HostWatcher {
         callback: (err: Error | null, events: WatchEvent[]) => void,
         options?: WatchOptions,
     ): Promise<WatcherSubscription>;
+    /** Optional capability probe; Node host uses it to avoid a known @parcel/watcher watchman bug. */
+    isWatchmanAvailable?(): Promise<boolean>;
 }
 
 export type HostPlatform = 'linux' | 'darwin' | 'win32';

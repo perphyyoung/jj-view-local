@@ -34,6 +34,7 @@ import {
 import type { JjBookmark, JjLogEntry, JjStatusEntry, JjWorkspace } from './jj-types';
 import type { SelectionRange } from './patch-helper';
 import * as PatchHelper from './patch-helper';
+import { getRuntimeEnv, writeStderr } from './runtime-env';
 
 export { NO_OP_LOGGER };
 
@@ -112,7 +113,8 @@ function unquoteGitPath(rawPath: string): string {
             .replace(/\\([0-7]{3})/g, (_, oct: string) => String.fromCharCode(parseInt(oct, 8)))
             .replace(/\\"/g, '"')
             .replace(/\\\\/g, '\\');
-        return Buffer.from(unescapedBinary, 'latin1').toString('utf8');
+        const bytes = Uint8Array.from(unescapedBinary, (char) => char.charCodeAt(0));
+        return new TextDecoder('utf-8').decode(bytes);
     }
     return rawPath;
 }
@@ -124,7 +126,7 @@ export class JjService {
     private readonly _getConfig?: JjServiceConfigProvider;
     private _writeOperationCount = 0;
     private _lastWriteTime = 0;
-    private _operationTimeouts = new Map<number, NodeJS.Timeout>();
+    private _operationTimeouts = new Map<number, ReturnType<typeof setTimeout>>();
     private _nextOpId = 0;
     private static readonly MAX_LOG_ENTRY_CACHE_KEYS = 4000;
     private _cacheEpoch = 0;
@@ -967,8 +969,8 @@ export class JjService {
                 }
                 const toolConfig = this.getToolConfigArgs(toolName, normalizedScriptPath, argsTemplate);
                 const dbg = (msg: string): void => {
-                    if (process.env.JJ_VIEW_DEBUG_EDIT === '1') {
-                        process.stderr.write(`[JjService.setFilesContent] ${msg}\n`);
+                    if (getRuntimeEnv('JJ_VIEW_DEBUG_EDIT') === '1') {
+                        writeStderr(`[JjService.setFilesContent] ${msg}\n`);
                     }
                 };
                 dbg(
@@ -1381,8 +1383,8 @@ export class JjService {
      * Retrieves the file changes between two revisions (`fromRevision` and `toRevision`).
      */
     private debugDiff(message: string): void {
-        if (process.env.JJ_VIEW_DEBUG_DIFF === '1') {
-            process.stderr.write(`[DIFFDBG] ${message}\n`);
+        if (getRuntimeEnv('JJ_VIEW_DEBUG_DIFF') === '1') {
+            writeStderr(`[DIFFDBG] ${message}\n`);
         }
     }
 

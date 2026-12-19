@@ -7,6 +7,7 @@ import path from 'pathe';
 import { z } from 'zod';
 import type { CommandContext } from '../host/command-context';
 import { createQuickPickHighlightTracker, promptForRevision, showJjError } from '../host/ui-helpers';
+import { getRuntimeEnv } from '../runtime-env';
 import { fnv1aHash, Uri } from '../uri-utils';
 import { RevisionQuery } from './command-utils';
 
@@ -27,10 +28,7 @@ export interface SquashRevisionIntoAncestorPayload {
 }
 
 function getDefaultTempDir(): string {
-    if (typeof process !== 'undefined' && process.env) {
-        return process.env.TMPDIR || process.env.TMP || process.env.TEMP || '/tmp';
-    }
-    return '/tmp';
+    return getRuntimeEnv('TMPDIR') || getRuntimeEnv('TMP') || getRuntimeEnv('TEMP') || '/tmp';
 }
 
 export function getSquashStorageDir(workspaceRoot: string, tempDir?: string): string {

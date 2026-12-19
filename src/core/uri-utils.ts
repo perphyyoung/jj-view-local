@@ -8,6 +8,7 @@ import { match } from 'ts-pattern';
 import { URI, Utils } from 'vscode-uri';
 import { LruCache } from '../utils/lru-cache';
 import type { JjStatusEntry } from './jj-types';
+import { getRuntimePlatform } from './runtime-env';
 
 export type Uri = URI;
 export const Uri = Object.assign(URI, {
@@ -103,9 +104,8 @@ export function fnv1aHash(str: string): string {
 function normalizePath(p: string): string {
     const norm = path.normalize(p);
     const isWinDrive = /^[a-zA-Z]:/.test(norm);
-    return globalThis.process?.platform === 'win32' || globalThis.process?.platform === 'darwin' || isWinDrive
-        ? norm.toLowerCase()
-        : norm;
+    const platform = getRuntimePlatform();
+    return platform === 'win32' || platform === 'darwin' || isWinDrive ? norm.toLowerCase() : norm;
 }
 
 /**

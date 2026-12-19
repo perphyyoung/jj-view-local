@@ -5,6 +5,7 @@
 import path from 'pathe';
 import type { LoggerChannel } from '../utils/output-channel';
 import type { HostFs } from './host/host-system';
+import { isWindowsPlatform } from './runtime-env';
 
 export const JVL_DIR_NAME = '.jvl';
 export const JVL_GITIGNORE_NAME = '.gitignore';
@@ -33,7 +34,7 @@ export function getJvlGitignorePath(rootDir: string): string {
 }
 
 function isWindows(): boolean {
-    return globalThis.process?.platform === 'win32';
+    return isWindowsPlatform();
 }
 
 /** Normalizes a repo key to POSIX separators without leading `./` or trailing slash. */

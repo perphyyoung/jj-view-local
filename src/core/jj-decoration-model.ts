@@ -22,7 +22,7 @@ export class JjDecorationModel implements Disposable {
 
     private scmStatusDecorations = new Map<string, JjStatusEntry>();
     private pendingChecks = new Map<string, Uri>();
-    private checkTimeout?: NodeJS.Timeout;
+    private checkTimeout?: ReturnType<typeof setTimeout>;
 
     private trackedStatusCache = new Map<string, { isTracked: boolean; uri: Uri }>();
     private resolveCallbacks = new Map<string, (decoration: JjDecoration | undefined) => void>();
@@ -138,9 +138,7 @@ export class JjDecorationModel implements Disposable {
         const normalizedFsPath = uri.fsPath.replace(/\\/g, '/');
         const normalizedRoot = this.workspaceRoot.replace(/\\/g, '/');
 
-        const isWin =
-            (this.jjService?.system?.platform ?? (typeof process !== 'undefined' ? process.platform : undefined)) ===
-            'win32';
+        const isWin = this.jjService?.system?.platform === 'win32';
         let fsPathMatch = normalizedFsPath;
         let rootMatch = normalizedRoot;
 

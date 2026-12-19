@@ -50,7 +50,7 @@ export class CommitDetailsController implements Disposable {
 
     private _lastPushedText = '';
     private _lastPushedSelection = { start: 0, end: 0 };
-    private _debounceTimer?: NodeJS.Timeout;
+    private _debounceTimer?: ReturnType<typeof setTimeout>;
     private _pendingUpdate?: { newText: string; newSelection: { start: number; end: number } };
     private _currentSavePromise?: Promise<boolean>;
     private _nextSavePromise?: Promise<boolean>;
