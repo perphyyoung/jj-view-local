@@ -1,7 +1,7 @@
 # py-changes.md
 
 > py 的改动记录：这个 fork 相对上游 `jj-view` 做了哪些**功能变更**、为什么这样做、以及**怎么开发/验证**。
-> 最后更新：2026-11-03
+> 最后更新：2026-12-19
 
 ---
 
@@ -26,7 +26,7 @@
 | `name` / `publisher` | `jj-view-local` / `perphyyoung`                              |
 | `displayName`        | `JJ View Local (unofficial fork)`                            |
 | `license` / `author` | `Apache-2.0` / `perphyyoung`                                 |
-| `repository`         | `https://github.com/perphyyoung/jj-view`                     |
+| `repository`         | `https://github.com/perphyyoung/jj-view-local`               |
 | 图标                 | 沿用上游 `media/icon.png`（Apache-2.0），README 已声明非官方 |
 
 Apache-2.0 合规要点：
@@ -78,14 +78,18 @@ git config core.autocrlf false   # 仅本仓库
 
 | 视图         | id                    | 内容                                                                  |
 | ------------ | --------------------- | --------------------------------------------------------------------- |
-| Repositories | `jj-view.reposView`   | 每个仓库/工作区一行，常驻显示冲突数（黄）/ 变更数徽标，当前聚焦项高亮 |
+| Repositories | `jj-view.reposView`   | 每个仓库/工作区一行；显示冲突数（黄）、变更数徽标（未知时 pending 占位，不显示 0）、未推送数 `↑N`；当前聚焦项高亮 |
 | Changes      | `jj-view.changesView` | 只显示**聚焦仓库**的提交输入框与变更分组，标题为 `Changes (repo)`     |
 | JJ Log       | `jj-view.logView`     | 已有提交图                                                            |
 
 - 点击 Repositories 中的一行 → `setFocusedRepository` → Changes 自动切换（只由用户显式触发）
 - 打开文件**不再**切换聚焦仓库：`onDidChangeActiveDocument` 只用于从打开的编辑器发现仓库，不会改 focus；`followActiveEditor` 开关已删除。多项目下浏览别的项目代码不会把 Changes / JJ Log 带走
 - 两个 webview 共用一个 bundle `dist/webview/changes.js`，由 `init` 消息里的 `mode`（`repos` / `changes`）决定渲染内容
-- 视图标题栏动作：Changes 有 Commit（✓）/ Refresh / New / Add Workspace；Repositories 有 Add Workspace / Refresh
+- 视图标题栏动作：Changes 有 Commit（✓）/ Refresh / New；Repositories 有 Add Workspace / Refresh / 排序（标题 description 显示当前排序短标签，`Add Workspace` 不再出现在 Changes）
+- Repos 排序：`src/core/repos/sort-repos.ts`，键 `workspace | name | nameDesc | recentCommit | changeCount | conflicts`；默认 `name`（Name A→Z）；命令 `jj-view.reposSort`（无参弹 QuickPick，可传 key）；仅会话内、不持久化；`changeCount` 未知按 0 排序，但 UI 不显示 0
+- 未推送提交数：`ScmModel.computeUnpushedCount` 先 `getBookmarks({ allRemotes: true })`，有 remote bookmark 时用 `remote_bookmarks()..@ ~ @`（limit 100）计数；按 op_heads 版本缓存；无 remote 为 `undefined`；`@` 不计入。UI 居中显示 `↑N`（`N≥100` 显示 `↑99+`），仅 `>0` 显示，tooltip `${N} commits not pushed`
+- 仓库发现：只自动检测 workspace folder 一级子目录；`jj-view.detectSubRepositories`（默认 `true`）控制；旧 `jj-view.autoRepositoryDetection` 兼容映射 `true`/`subFolders` → true，`false`/`openEditors` → false；更深目录用 `jj-view.scanRepositories`；`jj-view.ignoredRepositories` 继续生效
+- 多仓命令解析：`resolveRepository` 顺序为 args `root`/URI → 活动编辑器（命令带显式 revision 时跳过）→ focused repository；修复多仓下日志右键命令落到活动编辑器所属错误仓库
 
 ### 2.2 Changes 视图细节
 
@@ -98,8 +102,10 @@ git config core.autocrlf false   # 仅本仓库
 | 提交输入框     | 单行（约 26px）按行增高，240px 后内部滚动；不拦截 Ctrl+Enter；只有标题栏 ✓ 提交                                                                                                                                                                             |
 | 提交链路       | 输入通过 `draft` 消息写入 provider 的**草稿**（`setDraft()`，带 dirty 标记）；标题栏 ✓ 执行 `jj-view.commit`（视图级命令，作用于聚焦仓库）读取该草稿                                                                                                        |
 | 草稿不丢       | 刷新/状态推送**不会**覆盖脏草稿（`renderSnapshot` 见 `_draftDirty` 直接跳过）；只有真实 input 事件才上报 draft（挂载/属性同步只重算高度）；提交成功或 `setDescription` 成功后 `clearDraft()`，旧文案不会被下次复用                                          |
-| 禁止空提交     | `@` 无改动时一律拒绝提交（与描述是否变化无关）：命令返回 `{ committed: false }`，草稿保留，并通过 `host.ui.showInformation` 提示 `Empty commits are not allowed.`；这也让提交按钮天然幂等 |
-| 拆分为新提交   | 文件右键 `Split File into New Commit Above` / `Below`（`jj-view.splitFileIntoCommitAbove/Below`）：`jj squash --from <rev> -A\|-B <rev> -- <file>`；源提交保留其余文件，新提交只含被拆出的文件，描述留空。源提交只有 1 个文件时拒绝执行并提示 `nothing to split`，因此不会产生被搬空的提交 |
+| 折叠保留草稿   | `registerWebviewViewProvider('jj-view.changesView', ..., { webviewOptions: { retainContextWhenHidden: true } })`；收起再展开 webview 不销毁，提交信息输入框内容保留 |
+| 禁止空提交     | `@` 无改动时一律拒绝提交（与描述是否变化无关）：命令返回 `{ committed: false }`，草稿保留，并通过 `host.ui.showInformation` 提示 `Empty commits are not allowed.`；这也让提交按钮天然幂等。提交后强制刷新并校验 `@` 已空，未空再刷新一次 |
+| 拆分为新提交   | 文件右键 `Split File into New Commit Above` / `Below`（`jj-view.splitFileIntoCommitAbove/Below`）：`jj squash --from <rev> -A\|-B <rev> -- <file>`；源提交保留其余文件，新提交只含被拆出的文件，描述留空。源提交只有 1 个文件时拒绝并提示 `This commit has only one file, so there is nothing to split.`。菜单条件由独立 `allowSplitCommit` 决定（Working Copy 行 `true`，祖先行 `ancestor.isMutable`，冲突组不传），不再由 `squashable` 生成；Squash into Parent 仍需父提交可变 |
+| Working Copy Untrack | 文件/文件夹右键 `Untrack`（`jj-view.untrack`）：先向**聚焦仓库**根 `.gitignore` 追加 `/<path>` 或 `/<folder>/`（已存在不重复），再 `jj file untrack`；树文件夹 payload 带 `paths` + `folder` |
 | 分组展开       | `ScmPane` 的 `expanded = is_empty \|\| revealedChangeIds.includes(change_id)`。split 通过 `jj-view.revealChangesGroup` 传 `changeIds`（源提交 + 新提交），provider 在 state 里带一次性 `revealChangeIds`，webview 每次推送覆盖该列表，因此展开不累积；commit 不触发 reveal，新提交保持折叠 |
 | View as Tree   | 命令 `jj-view.changesAsTree` / `jj-view.changesAsList`，按上下文键 `jj.changesViewAsTree` 互斥显示，模式存 `globalState`（`jj-view.changesViewMode`，默认 `list`）                                                                                          |
 | 目录树         | `src/core/webview/ui/scm/file-tree.ts` 构建；单链目录折叠成 `src \ core \ webview` 一行（与原生 compact folders 一致）                                                                                                                                       |
@@ -136,7 +142,16 @@ git config core.autocrlf false   # 仅本仓库
 | watcher 忽略规则按 `.gitignore` 逐层判定（root / 嵌套 / `.git/info/exclude` / global），进入目录前先剪枝              | 不再维护 `node_modules`/`dist` 之类的硬编码目录名单，规则唯一来源是 gitignore                                                               |
 | 窗口激活只刷新**聚焦仓库**（`ChangeDetectionManager.isFocused`，由 `JjRepositoryManager.syncRepositoryFocus()` 维护） | 多仓库时窗口切回来会同时跑 N 个 `jj status`                                                                                                 |
 | 切换聚焦仓库时立即刷新一次（`reason: focused repository`）                                                            | 非聚焦仓库不再随激活刷新，避免切过去看到旧数据                                                                                              |
-| 自产 `op_heads` 抑制（`SELF_OP_SUPPRESS_MS = 1500`）                                                                  | jj 每条命令都会 auto-snapshot 并写 `op_heads`，否则一次编辑触发「立即 + deferred」两轮刷新                                                  |
+| `op_heads` 版本驱动：`.jj/repo/store/op_heads/heads` 文件名排序组成版本（`composeOpHeadsVersion`），`JjRepository.getOpHeadsVersion()` 纯读目录、不 spawn jj；watcher 事件带 `checkVersion`，刷新前读版本，未变化跳过 | 每条 jj 命令（含自产）都会写 `op_heads`；用版本比较替代 1.5s 自产抑制窗口，漏刷新不再丢更新 |
+| 快照版本防旧结果覆盖：`ScmModel` 快照带 `version`（`publishedVersion`）与 `revision`；refresh 完成后再读 `op_heads`，`isStaleSnapshot(captured, current)` 为真则丢弃并 `refresh({ checkVersion: true })` | 慢刷新晚到不能覆盖新状态；`version` 同时供 Repos 摘要按需刷新比较 |
+| 聚焦快照守卫 `FocusedSnapshotGuard`：聚焦仓库无快照或快照非聚焦态构建时强制刷新；失败间隔 400ms，最多重试 3 次，仍失败写日志 | 冷启动/重建 provider 时 Changes 与 JJ Log 不再不一致；避免空视图等到下次切仓 |
+| 启动缓存恢复：`extension.ts` 注册视图前 `await repositoryManager.restoreCachedRepositories()`，先恢复缓存仓库行，后台再扫描/刷新；`reposLoading` 初始 `true`，仅仓库列表为空且 reload 中或首次扫描未完成（8s 超时兜底）时显示 Loading | 首屏不闪空仓库提示；旧 `clear()` 后不会提前渲染 “No repositories” |
+| Repos 摘要按需加载：`_ensureRepoSummaries` 仅 repos 模式、并发 2；比较 `repo.getOpHeadsVersion()` 与 `scm.scmModel.snapshot?.version`，不一致才刷新；provider 缺失或失败 500ms 重试，最多 3 次 | 激活时不再所有仓库同时跑 jj 抢 working-copy 锁；冷启动缺失 provider 也能补摘要 |
+| Repos 全量刷新：`jj-view.refreshAll` 用 `beginReload()/endReload()` 包裹 `clear()` + 扫描 + 逐仓强制刷新，期间保持 Loading，完成后恢复原 focused root | 全量刷新期间不提前渲染空提示，刷新后视图仍停在同一仓库 |
+| Changes 刷新按钮：先发 `{ type: 'reloading' }` 清空 webview 快照并显示 Loading，再对聚焦仓库 `refresh({ forceSnapshot: true })`；移除 5s 自愈轮询 | 慢/失败可见，不再像无操作；订阅与快照由事件驱动 |
+| Changes 快照订阅重绑：`_snapshotSubscriptions` 记录 `{ model, subscription }`；provider 重建后模型身份变化时 dispose 旧订阅并重绑 | 旧订阅永远不触发导致视图卡死 |
+| Changes 保留最后快照：`_lastSnapshotRoot/_lastSnapshot`，provider 短暂缺失时复用 | 重建/扫描抖动不把 Changes 清空 |
+| 推送去重改用 provider 级递增 `seq`，webview 丢弃 `seq < lastSeq` 的 state | 不依赖 `ScmModel.revision`（模型重建会重置），旧推送不覆盖新 UI |
 | 仓库实例去重（扫描 vs 动态注册竞态）                                                                                  | 曾因同一 root 创建两个 `JjRepository`，导致双 watcher、所有刷新做两遍；现在扫描复用并发注册的实例、动态注册创建后再校验、对账按实例身份回收 |
 
 | **非聚焦仓库只做轻量快照**（跳过 `(::@ & mutable())` 与 `children()` 查询，只保留 `jj status` + `jj log -r @`） | Changes 视图看不到非聚焦仓库；Repositories 只需要变更数/冲突数 |
@@ -145,7 +160,9 @@ git config core.autocrlf false   # 仅本仓库
 | 非聚焦仓库事件 debounce 1500ms（聚焦为配置的 100ms） | 保存/构建产生的连续事件合并为一次 |
 | 窗口在后台时只有聚焦仓库响应 watcher 事件 | 后台构建不再让所有仓库各自跑一轮 `jj status`/`log` |
 | Repos 标题栏 refresh 改为 `jj-view.refreshAll`：`repositoryManager.clear()` + 重新扫描 + 逐仓库 `forceSnapshot` 并补建缺失的 `VsCodeScmProvider` | 重装后 provider 未创建或快照为空时，单仓库 refresh 修不回来 |
-| Changes 标题栏 refresh 仍只刷新选定仓库，但补上 `forceSnapshot`；`ready` 时若快照为空则主动强制刷新一次 | 面板重建后可能先拿到空快照，等文件事件才恢复 |
+| Changes `ready` 时若快照为空则主动强制刷新一次（`_ensureFocusedSnapshot`） | 面板重建后可能先拿到空快照，等文件事件才恢复 |
+| 嵌套仓库写入路径：`toRepoRelative` 统一 diffedit 的 workspace 相对路径（独立工作副本 vs 子目录 service） | 修复嵌套仓库写入静默丢失 |
+| JJ Log 版本校验：`LogViewController` 查询前后各读一次 `op_heads` 版本，变化则丢弃并重试一次；`VsCodeLogWebviewProvider` 视图重新可见时只在版本变化时刷新 | 三视图共用同一状态版本，日志不再和 Changes 显示不同状态 |
 | 父仓库 watcher 忽略嵌套仓库的 `.jj` / `.git`（相对 glob + 事件兜底判定） | 子仓库每条 jj 命令都会写这些目录；父仓库无法跟踪它们，却会因此误刷新（如 `d:\py-code` 监听 `jj-view/.jj`） |
 | `jj-view.refresh` 改为 `preserveFocus`：只刷新聚焦仓库，不再用活动编辑器解析 | 命令包装器原本无条件 `setFocusedRepository`，点 Changes 刷新会把聚焦切到「当前打开文件」所属的仓库 |
 
@@ -203,6 +220,7 @@ git config core.autocrlf false   # 仅本仓库
 - 解法（`src/core/blame/line-map.ts`）：`jj file show -r <commit>` 取提交版本全文（按 commit+path 缓存），与编辑器 buffer 文本用 `diff`（jsdiff `diffArrays`）建「buffer 行 → 提交行」映射，再 `pickLineChange()` 查 hunk；一律先映射，不保留"直接查"快路径。用 buffer 文本映射，未保存的编辑也正确；映射不到（该行被改写）则不显示 diff
 - `pickLineChange()` 的删除行只与**同一连续块**内的新增行配对（遇到上下文行清空 pending），避免 `-` 侧取到别处内容
 - **行尾符归一**：`jj file show` 给的是 blob 原样（常见 LF），而工作区被 `core.autocrlf` 转成 CRLF；直接比较会让每行都"被改写"，映射为空 → hover 没有 diff（paim 实测 52 行全失配）。`buildBufferToCommitLineMap` 先 `stripCarriageReturn` 再 `diffArrays`，覆盖 LF / CRLF / 混合 / 无结尾换行
+- **不可见差异**：仅行尾/尾随空格不同（如 CRLF-only）仍保留 diff，并在 diff 上方加 `> ⚠️ **Notice**` 说明不可见差异；Notice 与提交信息分隔（`isInvisibleOnly` / `invisibleNotice`）
 
 #### 未提交行
 
@@ -266,6 +284,23 @@ mutable() | ancestors(parents(roots(mutable())), REMOTE)
 
 Commit Details 的状态 chip 顺序：Immutable → Empty → Conflicted → bookmarks → tags。
 
+### 2.12 仓库级 Untrack（`.jvl`）
+
+- Repos 行右键 `Untrack Repository`（菜单 `jvl/repo/context`，命令 `jj-view.untrackRepository`）；webview 发 `{ type: 'untrackRepository', payload: { root } }`
+- 配置写入 workspace folder 下 `.jvl/jvl-config.json`：`{"track-repo":{"relative/path":true|false}}`；`true` 追踪、`false` 隐藏；key 为 POSIX 相对路径（去 `./` 与尾 `/`）
+- `.jvl/.gitignore` 内容 `*\n`，避免 `.jvl` 被 git 追踪
+- 扫描时 `syncJvlConfig`：保留已有 `false`；新发现仓库默认 `true`；删除已不存在的 tracked 条目；无配置且无条目时不创建 `.jvl`
+- `untrackRepository(root)`：写 `false`，加入 `_projectUntrackedPaths`，从 manager 移除并 `dispose()`（不走 `closeRepository`，避免 `_closingPaths` 卡住恢复）；隐藏的是聚焦仓库时切到下一个；触发关闭/列表变化事件。根目录自身仓库和 workspace 外仓库不写入
+- 恢复：删除该行或改回 `true` 后刷新恢复；损坏 JSON 打 warn 并按空配置处理；与 `jj-view.ignoredRepositories` 取并集
+
+### 2.13 虚拟文件 diff 刷新
+
+- `src/core/scm-revision-signatures.ts`：`computeRevisionSignatures` 映射 revision → 内容来源 commit id；`@` 用父提交 `currentEntry.parents?.[0]?.commit_id ?? ''`，祖先用 `change_id → commit_id`；`diffRevisionSignatures` 返回新增/改写/消失的 revision
+- `VsCodeScmProvider` 快照更新后算 `knownRevisions`/`changedRevisions`，以 `InvalidationScope` 传给 `JjViewFsService` / `JjEditFsService` 的 `invalidateCache(scope)`
+- `VirtualFsUriTracker.fireChangeEvents(scope)`：只通知同仓库且命中变更 revision 的 URI；无法分类的 URI（如 `view file at revision`）保守通知；`markUncertain` 标记读取失败 URI，下一轮必通知（同仓库）并清除，每轮最多重试一次
+- 读取失败：`JjViewFsService` 返回空并标记 uncertain；`JjEditFsService` 抛错并标记；缓存每次快照清空；仅 `changedUris` 非空时递增 mtime generation
+- `JjService.getDiffForRevision` 失败后延迟 `DIFF_WARM_RETRY_DELAY_MS = 150` 用新临时目录重试一次，避免 diff 空白不恢复
+
 ---
 
 ## 3. 配置项
@@ -275,8 +310,10 @@ Commit Details 的状态 chip 顺序：Immutable → Empty → Conflicted → bo
 | `jj-view.fileWatcherMode`              | `watch` | 事件驱动；watcher 启动失败自动回退 `polling`（5s/仓库） |
 | `jj-view.refreshDebounceMillis`        | `100`   | 文件事件防抖                                            |
 | `jj-view.refreshDebounceMaxMultiplier` | `4`     | 持续事件时的最大放大倍数                                |
-| `jj-view.changesDepth`                  | `0`     | Changes 视图显示多少层 mutable 祖先。0 = 全显示                  |
-| `jj-view.autoRepositoryDetection`      | `true`  | 设为 `subFolders` / `openEditors` 可减少被监控仓库数    |
+| `jj-view.changesDepth`                  | `0`     | Changes 视图显示多少层 mutable 祖先。0 = 全显示（原名 `maxMutableAncestors`） |
+| `jj-view.detectSubRepositories`         | `true`  | 是否显示 workspace folder 一级子目录中的仓库；更深目录不自动检测 |
+| `jj-view.scanRepositories`              | `[]`    | 额外显式扫描的目录（绝对或 workspace 相对路径） |
+| `jj-view.ignoredRepositories`           | `[]`    | 显式忽略的仓库目录（绝对路径），与 `.jvl` 的 `track-repo: false` 取并集 |
 | `jj-view.binaryPath`                   | `""`    | jj 可执行文件绝对路径                                   |
 | `jj-view.remoteLogDepth`               | `10`    | JJ Log 在本地提交下方显示的远端提交数，`0` = 不显示     |
 | `jj-view.logLimit`                     | `200`   | JJ Log 总行数上限（`jj log -n`），`0` = 不限            |
@@ -295,7 +332,7 @@ Commit Details 的状态 chip 顺序：Immutable → Empty → Conflicted → bo
 
 | 文件                                                                  | 职责                                                                                                                                                                                                                                                       |
 | --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/vscode/providers/vscode-changes-webview-provider.ts`             | `repos` / `changes` 双模式 provider：聚合各仓库 `ScmModel` 快照、消息路由、用 `createJjResourceState()` 重建命令参数；`draft` → `setDraft()`，提交/设置描述后 `clearDraft()` |
+| `src/vscode/providers/vscode-changes-webview-provider.ts`             | `repos` / `changes` 双模式 provider：聚合各仓库 `ScmModel` 快照、消息路由、用 `createJjResourceState()` 重建命令参数；`draft` → `setDraft()`，提交/设置描述后 `clearDraft()`；排序、未推送数、按需摘要重试、Loading/reloading、保留最后快照、订阅重绑、untrack 消息 |
 | `src/core/blame/line-map.ts`                                          | 提交版本全文与编辑器 buffer 的行号映射（先 `stripCarriageReturn`，再 `diffArrays`），供行级 blame 的 diff 定位                                                                                                                                             |
 | `src/vscode/register-commands.ts` 的 `registerViewCommandWithPayload` | 视图级命令包装：按**聚焦仓库**解析仓库并用该仓库的草稿做 payload，`jj-view.commit` / `commitPrompt` / `setDescription` 用它                                                                                                                                |
 | `design.md`                                                           | chip 类型、渲染条件、顺序与配色规则                                                                                                                                                                                                                        |
@@ -304,6 +341,16 @@ Commit Details 的状态 chip 顺序：Immutable → Empty → Conflicted → bo
 | `src/core/webview/ui/scm/file-tree.ts`                                | 扁平变更列表 → 目录树（含单链折叠）                                                                                                                                                                                                                        |
 | `src/core/webview/ui/scm/ScmTreeItem.svelte`                          | 目录树递归渲染                                                                                                                                                                                                                                             |
 | `media/jj-view-container.svg`                                         | 活动栏容器图标（24×24 单色）                                                                                                                                                                                                                               |
+| `src/core/jvl-config.ts`                                              | `.jvl/jvl-config.json` 读写与扫描同步（`track-repo` 映射、`.jvl/.gitignore`、相对路径 key）                                                                                                                                                                 |
+| `src/core/repos/sort-repos.ts`                                        | Repos 排序键、标签与 `sortRepos`（稳定回退原始顺序）                                                                                                                                                                                                       |
+| `src/core/repos/op-heads-version.ts`                                  | `composeOpHeadsVersion` 由 op_heads 文件名生成版本；`isStaleSnapshot` 判断快照过期                                                                                                                                                                         |
+| `src/core/repos/snapshot-guard.ts`                                    | `FocusedSnapshotGuard`：聚焦仓库快照缺失/非聚焦构建时有限重试                                                                                                                                                                                             |
+| `src/core/repos/state-coordinator.ts` / `state-invariants.ts`         | `verifyVersions` 校验 snapshot/log 版本；`StateCoordinator` 协调重试。当前仅单测引用，未接入生产路径                                                                                                                                                      |
+| `src/core/scm-revision-signatures.ts`                                 | revision → 来源 commit id 签名与差异集合，供虚拟文件按需失效                                                                                                                                                                                               |
+| `src/core/commands/untrack.ts`                                        | Working Copy Untrack：写聚焦仓库 `.gitignore` 规则后 `jj file untrack`                                                                                                                                                                                     |
+| `src/core/runtime-env.ts`                                             | 类型安全读取 `globalThis.process`（平台/环境变量/stderr），让 core 可在无 Node 类型下编译                                                                                                                                                                   |
+| `tsconfig.core-browser.json`                                          | core-browser 类型检查：`types: []`、`lib` 含 DOM，排除 `node-host-system.ts`                                                                                                                                                                              |
+| `测试体系.md`                                                         | 测试分层规则（UI 行为 e2e / 真实 jj 语义 repo / 纯逻辑 unit）                                                                                                                                                                                             |
 
 ### 主要修改
 
@@ -314,13 +361,17 @@ Commit Details 的状态 chip 顺序：Immutable → Empty → Conflicted → bo
 
 | `src/core/webview/ui/scm/ScmResourceGroup.svelte` / `ScmResourceItem.svelte` | tree/list 切换、隐藏目录后缀；组头 `data-change-id` + `expanded` 变 true 时强制展开（不反向折叠） |
 | `src/vscode/vscode-webview-html.ts` | 内联自定义图标字体 |
-| `src/vscode/providers/vscode-scm-provider.ts` | 支持跳过原生 SCM；草稿 `setDraft()` / `clearDraft()` + dirty 标记，`renderSnapshot` 不覆盖脏草稿 |
+| `src/vscode/providers/vscode-scm-provider.ts` | 支持跳过原生 SCM；草稿 `setDraft()` / `clearDraft()` + dirty 标记，`renderSnapshot` 不覆盖脏草稿；快照后按 revision 签名失效虚拟文件；`allowSplitCommit` 独立上下文 |
 | `src/core/code-forge-service.ts` | `enabled` 开关与各入口短路 |
-| `src/core/change-detection-manager.ts` | 聚焦刷新、自产 op_heads 抑制、gitignore 逐层剪枝、实例化参数 |
-| `src/core/directory-watcher.ts` | 事件去重 + 实例号日志 |
-| `src/core/jj-repository.ts` / `jj-repository-manager.ts` | 焦点标志、仓库实例去重与回收 |
-| `esbuild.js` / `package.json` | 单平台构建、Changes webview 入口、视图与菜单、新配置项 |
-| `src/vscode/extension.ts` | 注册两个容器 provider、条件注册 code forge provider、配置变更提示 |
+| `src/core/change-detection-manager.ts` | 聚焦刷新、op_heads 版本校验刷新、gitignore 逐层剪枝、嵌套仓库忽略、实例化参数 |
+| `src/core/directory-watcher.ts` | 事件去重 + 实例号日志；watcher 后端走 `HostWatcher`，不再直接 import `@parcel/watcher` |
+| `src/core/host/host-system.ts` / `node-host-system.ts` | `WatchBackend` / `WatchEvent` / `HostWatcher` 收口；`NodeHostWatcher.isWatchmanAvailable()` |
+| `src/core/jj-repository.ts` / `jj-repository-manager.ts` | 焦点标志、仓库实例去重与回收；`getOpHeadsVersion()`、`restoreCachedRepositories()`、`.jvl` 仓库级 untrack、`detectSubRepositories` 检测收敛到一级子目录 |
+| `src/core/scm-model.ts` | 快照带 `version`/`publishedVersion`/`unpushedCount`；过期快照丢弃；未推送数按版本缓存 |
+| `src/core/jj-service.ts` | `options.system` 必填注入；`toRepoRelative` 统一 diffedit 路径；`getDiffForRevision` 失败重试一次；`Buffer` 改 `TextDecoder`、`NodeJS.Timeout` 改 `ReturnType<typeof setTimeout>` |
+| `src/core/jj-view-fs-service.ts` / `jj-edit-fs-service.ts` | 按 `InvalidationScope` 过滤变更通知；读失败标记 uncertain；缓存每次快照清空 |
+| `esbuild.js` / `package.json` | 单平台构建、Changes webview 入口、视图与菜单、新配置项；`check-types` 跑两套 tsconfig、`check` 收尾流程 |
+| `src/vscode/extension.ts` | 注册两个容器 provider；启动先恢复缓存仓库；Changes `retainContextWhenHidden`；`refreshAll` 用 `beginReload/endReload` |
 
 ### 数据流
 
@@ -345,29 +396,38 @@ pnpm build              # 主题 + 图标 + 类型 + lint + esbuild
 
 - 调试：F5（`watch` 任务并行跑 esbuild / tsc / themes）
 - 打包安装：`pnpm package --out jj-view.vsix` → `code --install-extension jj-view.vsix --force`
-- 产物：53 files / 约 1.99 MB
+- 产物：win32-x64 VSIX（版本号见 `package.json`）；`packageManager` 为 `pnpm@12.18.0`
 
 ### 测试
 
 | 层级           | 命令                            | 覆盖                                                        |
 | -------------- | ------------------------------- | ----------------------------------------------------------- |
-| 静态检查       | `pnpm lint`、`pnpm check-types` | biome + core isolation + fsPath + local-only；两套 tsconfig |
-| 单元测试（快） | `pnpm test:unit`                | 纯逻辑 / 纯 mock，约 735 个用例，4–5 秒                     |
-| 仓库级测试     | `pnpm test:repo`                | `*.repo.test.ts`：真实 `jj`/`git` 工作副本，分钟级          |
+| 收尾检查       | `pnpm check`                    | `format` → `check-types` → `lint` → `check:bundle` → `test:unit` |
+| 静态检查       | `pnpm lint`、`pnpm check-types` | biome `--error-on-warnings` + core isolation + fsPath + local-only；两套 tsconfig |
+| 单元测试（快） | `pnpm test:unit`                | 纯逻辑 / 纯 mock，约 877 个用例 / 81 文件；dot reporter，单测超时 5s |
+| 仓库级测试     | `pnpm test:repo`                | `*.repo.test.ts`：真实 `jj`/`git` 工作副本，超时 300s；**禁止运行 `pnpm test:repo:heavy`** |
 | 按变更执行     | `pnpm test:changed`             | 以 git HEAD 为基线，只跑受影响文件                          |
 | 激活测试       | `pnpm test:activation`          | 真实 VS Code 激活 + 命令注册                                |
-| 容器 e2e       | `pnpm test:e2e changes-view`    | Changes 渲染/树切换、Repositories 徽标                      |
+| 容器 e2e       | `pnpm test:e2e changes-actions` | Changes 交互/渲染、Repositories、多仓、repo untrack          |
 
-单测分层约定：`*.test.ts` 必须是纯逻辑（不建仓库、不启子进程）；需要真实 jj 仓库的用 `*.repo.test.ts`，需要真实 VS Code 的用 `*.integration.test.ts`。
+单测分层约定：`*.test.ts` 必须是纯逻辑（不建仓库、不启子进程）；需要真实 jj 仓库的用 `*.repo.test.ts`，需要真实 VS Code 的用 `*.integration.test.ts`；细则见 `测试体系.md`。测试临时产物统一落到项目 `tmp/`。
+
+类型检查按运行环境拆两套：
+
+- `tsconfig.json`：`src` 全量 + Node 类型，`tsc --noEmit`
+- `tsconfig.core-browser.json`：`src/core/**/*.ts(x)`（排除 `src/core/host/node-host-system.ts`），`types: []`、`lib: ["ESNext", "DOM", "DOM.Iterable"]`、严格选项；core 直接访问 Node 全局会报错（如 `globalThis.process` → `TS7017`）
+- `JjServiceOptions.system` 必填；`jj-service` 不再 import `NodeHostSystem`，`JjRepository`/manager 检查 `host.system`；`runtime-env.ts` 提供安全访问器
+- 测试文件 `new JjService` 显式传 `system: new NodeHostSystem()`；`vitest-setup.ts` 不 import `NodeHostSystem`（避免模块缓存导致 `vi.mock('node:child_process')` / `@parcel/watcher` 失效）
 
 e2e 注意事项：
 
 - `src/test/e2e/vscode-fixture.ts` 的路径比较已做 Windows 归一化（VS Code 返回小写盘符 `c:\`），否则所有用例 15s 超时
 - `DEFAULT_SETTINGS` 不再注入已删除的 `nativeScm.enabled` / `codeForge.enabled`；依赖原生 SCM 与 GitHub/GitLab/Gerrit 的 e2e 已随之删除
-- 多项目用例用 `openWorkspace({ path: parent, waitForRepository: false }, { 'jj-view.autoRepositoryDetection': true })`：根目录不是仓库，fixture 改为等"任意仓库被发现"；单目录用例行为不变
+- 多项目用例用 `openWorkspace({ path: parent, waitForRepository: false }, { 'jj-view.detectSubRepositories': true })`：根目录不是仓库，fixture 改为等"任意仓库被发现"；单目录用例行为不变
 - 测试宿主版本固定在 `tooling/vscode-version.json`（当前 `1.145.0`），e2e 与 integration 共用；`JVL_VSCODE_VERSION` 可临时覆盖。不固定时会解析 `stable`，每次运行都可能换版本并访问更新 API
 - fixture 校验 `jj-view.*` 设置是否注册时，按**扩展贡献的配置项**查找（扩展 ID 曾从 `jj-view` 改为 `jj-view-local`，按 ID 查找会把合法设置判成非法）
-- 现有 e2e 套件：`changes-view`（8）、`jj-log`（17）、`multi-repo`（2）、`line-blame`（11）、`squash`（5）、`arbitrary-diff` / `commit-details` / `context-menu` / `divergent` / `hidden-commits` / `view-file` / `workspace`
+- e2e timeout 上限 5s（超出必须在代码注释原因）；`setPaneExpanded(page, title, expanded)` 点击 `h3.title` 展开/折叠，不用坐标魔术数；`getWebviewFrame(page, testId, timeout = 20000)` 统一取 webview frame；注入 state 不带 `seq`，避免污染 `lastSeq`
+- 现有 e2e 套件：`changes-actions`（12）、`changes-render`（5）、`changes-repos`（4）、`repo-untrack`（1）、`multi-repo`（3）、`jj-log`（17）、`line-blame`（11）、`squash`（5）、`context-menu`（19）、`commit-details`（19）、`arbitrary-diff`（4）、`binary-config`（2）、`view-file`（5）、`workspace`（5）、`hidden-commits`（1）、`divergent`（1）、`e2e-utils`（3）
 - 不跑 integration 的场景：日常改动以 `test:unit` + 相关 e2e 为准；integration 只在提交前/CI 跑（启动真实 VS Code 宿主，分钟级）
 
 ---
@@ -382,3 +442,6 @@ e2e 注意事项：
 - JJ Log 只显示本地上下文：非本地的远端分叉、旧 tag 线不渲染；本地落后远端时看不到远端新增提交（`remoteLogDepth` 只作用于本地最早提交下方的窗口）
 - 聚焦仓库**不跟随**活动编辑器（多项目下浏览别的项目不会切走视图）；切仓只能点击 Repositories 行，或 `new` / `edit` 类命令
 - 拆分为新提交只支持**单个文件**（`path`，非 `paths`）；多文件拆分未做
+- `.svelte` 组件未被 `tsc` 类型检查（仅由 esbuild/Svelte 编译）
+- `StateCoordinator` / `verifyVersions` 版本一致性校验目前只有单测，未接入生产路径
+- Repos 排序仅当前会话有效，重载恢复默认 `name`
