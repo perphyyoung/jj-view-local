@@ -58,6 +58,8 @@ export interface HostFs {
     readTextFile(path: string): Promise<string>;
     readBinaryFile(path: string): Promise<Uint8Array>;
     writeTextFile(path: string, content: string): Promise<void>;
+    /** Optional atomic rename; falls back to direct write when unavailable. */
+    rename?(oldPath: string, newPath: string): Promise<void>;
     writeBinaryFile(path: string, content: Uint8Array): Promise<void>;
     mkdir(path: string, options?: { recursive?: boolean }): Promise<void>;
     stat(path: string): Promise<FileStat>;

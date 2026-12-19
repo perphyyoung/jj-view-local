@@ -95,6 +95,10 @@ export class NodeHostFs implements HostFs {
         await fsPromises.writeFile(filePath, content, 'utf8');
     }
 
+    async rename(oldPath: string, newPath: string): Promise<void> {
+        await fsPromises.rename(oldPath, newPath);
+    }
+
     async writeBinaryFile(filePath: string, content: Uint8Array): Promise<void> {
         await fsPromises.writeFile(filePath, content);
     }

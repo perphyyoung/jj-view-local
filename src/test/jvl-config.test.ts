@@ -12,7 +12,9 @@ import {
     getRelativeRepoPath,
     JVL_TRACK_REPO_KEY,
     readJvlConfig,
+    readJvlConfigStrict,
     syncJvlConfig,
+    updateJvlConfig,
     writeJvlConfig,
 } from '../core/jvl-config';
 import './vitest-utils';
@@ -53,7 +55,7 @@ describe('jvl config files', () => {
         );
     });
 
-    it('sync keeps untracked entries, adds discovered repos, and drops stale tracked entries', async () => {
+    it('sync keeps existing tracked entries, untracked entries, and adds discovered repos', async () => {
         await writeJvlConfig(hostFs, root, {
             [JVL_TRACK_REPO_KEY]: { alpha: false, stale: true },
         });
@@ -61,7 +63,20 @@ describe('jvl config files', () => {
         await syncJvlConfig(hostFs, root, ['beta']);
 
         await expect(readJvlConfig(hostFs, root)).resolves.toEqual({
-            [JVL_TRACK_REPO_KEY]: { alpha: false, beta: true },
+            [JVL_TRACK_REPO_KEY]: { alpha: false, beta: true, stale: true },
+        });
+    });
+
+    it('sync does not delete tracked entries when a scan is empty or partial', async () => {
+        await writeJvlConfig(hostFs, root, {
+            [JVL_TRACK_REPO_KEY]: { alpha: true, beta: true, gamma: false },
+        });
+
+        await syncJvlConfig(hostFs, root, ['delta']);
+        await syncJvlConfig(hostFs, root, []);
+
+        await expect(readJvlConfig(hostFs, root)).resolves.toEqual({
+            [JVL_TRACK_REPO_KEY]: { alpha: true, beta: true, delta: true, gamma: false },
         });
     });
 
@@ -75,5 +90,48 @@ describe('jvl config files', () => {
         fs.mkdirSync(path.join(root, '.jvl'), { recursive: true });
         fs.writeFileSync(getJvlConfigPath(root), '{ not json');
         await expect(readJvlConfig(hostFs, root)).resolves.toEqual({ [JVL_TRACK_REPO_KEY]: {} });
+        await expect(readJvlConfigStrict(hostFs, root)).resolves.toMatchObject({ status: 'corrupt' });
+    });
+
+    it('sync skips writing when the existing config is corrupt', async () => {
+        fs.mkdirSync(path.join(root, '.jvl'), { recursive: true });
+        const configPath = getJvlConfigPath(root);
+        fs.writeFileSync(configPath, '{ not json');
+
+        await syncJvlConfig(hostFs, root, ['beta']);
+
+        expect(fs.readFileSync(configPath, 'utf8')).toBe('{ not json');
+    });
+
+    it('updateJvlConfig preserves false entries across concurrent sync', async () => {
+        await writeJvlConfig(hostFs, root, {
+            [JVL_TRACK_REPO_KEY]: { alpha: true, beta: true },
+        });
+
+        const [updated] = await Promise.all([
+            updateJvlConfig(hostFs, root, (config) => {
+                config[JVL_TRACK_REPO_KEY].alpha = false;
+            }),
+            syncJvlConfig(hostFs, root, ['gamma']),
+        ]);
+
+        expect(updated).toBe(true);
+        await expect(readJvlConfig(hostFs, root)).resolves.toEqual({
+            [JVL_TRACK_REPO_KEY]: { alpha: false, beta: true, gamma: true },
+        });
+        expect(fs.readdirSync(path.join(root, '.jvl')).sort()).toEqual(['.gitignore', 'jvl-config.json']);
+    });
+
+    it('updateJvlConfig refuses to overwrite a corrupt config', async () => {
+        fs.mkdirSync(path.join(root, '.jvl'), { recursive: true });
+        const configPath = getJvlConfigPath(root);
+        fs.writeFileSync(configPath, '{ not json');
+
+        const updated = await updateJvlConfig(hostFs, root, (config) => {
+            config[JVL_TRACK_REPO_KEY].alpha = false;
+        });
+
+        expect(updated).toBe(false);
+        expect(fs.readFileSync(configPath, 'utf8')).toBe('{ not json');
     });
 });

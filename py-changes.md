@@ -289,9 +289,12 @@ Commit Details 的状态 chip 顺序：Immutable → Empty → Conflicted → bo
 - Repos 行右键 `Untrack Repository`（菜单 `jvl/repo/context`，命令 `jj-view.untrackRepository`）；webview 发 `{ type: 'untrackRepository', payload: { root } }`
 - 配置写入 workspace folder 下 `.jvl/jvl-config.json`：`{"track-repo":{"relative/path":true|false}}`；`true` 追踪、`false` 隐藏；key 为 POSIX 相对路径（去 `./` 与尾 `/`）
 - `.jvl/.gitignore` 内容 `*\n`，避免 `.jvl` 被 git 追踪
-- 扫描时 `syncJvlConfig`：保留已有 `false`；新发现仓库默认 `true`；删除已不存在的 tracked 条目；无配置且无条目时不创建 `.jvl`
-- `untrackRepository(root)`：写 `false`，加入 `_projectUntrackedPaths`，从 manager 移除并 `dispose()`（不走 `closeRepository`，避免 `_closingPaths` 卡住恢复）；隐藏的是聚焦仓库时切到下一个；触发关闭/列表变化事件。根目录自身仓库和 workspace 外仓库不写入
+- 扫描时 `syncJvlConfig`：**只合并、不删除**已有 `true`/`false` 项；新发现仓库默认 `true`；无配置且无条目时不创建 `.jvl`
+- 仓库发现用 `fs.readdir` 直接扫 workspace folder 一级子目录，不依赖 `workspace.findFiles`；只有完整扫描才同步配置
+- 配置写入按 workspace root 串行 + 临时文件 rename 原子替换；损坏 JSON 打 warn 并跳过写入，不覆盖原文件
+- `untrackRepository(root)`：走 `updateJvlConfig` 写 `false`，加入 `_projectUntrackedPaths`，从 manager 移除并 `dispose()`（不走 `closeRepository`，避免 `_closingPaths` 卡住恢复）；隐藏的是聚焦仓库时切到下一个；触发关闭/列表变化事件。根目录自身仓库和 workspace 外仓库不写入
 - 恢复：删除该行或改回 `true` 后刷新恢复；损坏 JSON 打 warn 并按空配置处理；与 `jj-view.ignoredRepositories` 取并集
+- 刷新 `clear()` 默认保留持久仓库缓存，扫描成功后再覆盖；`refreshAll` 使用 `preserveStorage`
 
 ### 2.13 虚拟文件 diff 刷新
 

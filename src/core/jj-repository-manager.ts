@@ -15,7 +15,7 @@ import type { HostFs } from './host/host-system';
 import type { JjProcessTracker } from './jj-process-tracker';
 import { JjRepository } from './jj-repository';
 import { JjService, NO_OP_LOGGER } from './jj-service';
-import { getRelativeRepoPath, JVL_TRACK_REPO_KEY, readJvlConfig, syncJvlConfig, writeJvlConfig } from './jvl-config';
+import { getRelativeRepoPath, JVL_TRACK_REPO_KEY, readJvlConfig, syncJvlConfig, updateJvlConfig } from './jvl-config';
 import { getFsPathFromUri, parseCommitDetailsUri, Uri } from './uri-utils';
 
 interface DetectedRepoInfo {
@@ -301,6 +301,8 @@ export class JjRepositoryManager implements HostDisposable {
 
         const candidates: DetectedRepoInfo[] = [];
         const seenRoots = new Set<string>();
+        /** False when a workspace folder could not be listed; config sync is skipped then. */
+        let scanComplete = true;
 
         // 1. Resolve ignore list absolute paths
         await this.reloadProjectConfigs();
@@ -369,21 +371,27 @@ export class JjRepositoryManager implements HostDisposable {
 
                 if (detectSubRepositories) {
                     // One level only: nested working copies (test scratch dirs, vendored repos,
-                    // node_modules-style trees) must not be registered. Deep projects opt in via
-                    // `jj-view.scanRepositories` instead of a recursive glob.
-                    const glob = '*/.jj/working_copy/type';
-                    if (this._host.workspace.findFiles) {
-                        const files = await this._host.workspace.findFiles(glob, folder.uri, 1000);
-                        await Promise.all(
-                            files.map((file) => {
-                                if (this._disposed) {
-                                    return Promise.resolve();
-                                }
-                                const rootDir = path.dirname(path.dirname(path.dirname(file.fsPath)));
-                                return addCandidate(rootDir);
-                            }),
+                    // node_modules-style trees) must not be registered. Direct fs.readdir is
+                    // deterministic and does not depend on VS Code's search index / excludes.
+                    let entries: string[];
+                    try {
+                        entries = await this.fs.readdir(rootReal);
+                    } catch (err: unknown) {
+                        scanComplete = false;
+                        this._outputChannel.warn(
+                            `[RepositoryManager] Failed to list ${rootReal}: ${toError(err).message}`,
                         );
+                        return;
                     }
+                    await Promise.all(
+                        entries.map((entry) => {
+                            if (this._disposed) {
+                                scanComplete = false;
+                                return Promise.resolve();
+                            }
+                            return addCandidate(path.join(rootReal, entry));
+                        }),
+                    );
                 }
             }),
         );
@@ -487,7 +495,9 @@ export class JjRepositoryManager implements HostDisposable {
         this.sortRepositories();
         this.syncRepositoryFocus();
         this.persistRepositories();
-        await this.syncProjectConfigs(newRepos.map((repo) => repo.rootUri.fsPath));
+        if (scanComplete && !this._disposed) {
+            await this.syncProjectConfigs(newRepos.map((repo) => repo.rootUri.fsPath));
+        }
 
         for (const repo of toDispose) {
             await repo.dispose();
@@ -1222,9 +1232,17 @@ export class JjRepositoryManager implements HostDisposable {
             return false;
         }
 
-        const config = await readJvlConfig(this.fs, folder.uri.fsPath, this._outputChannel);
-        config[JVL_TRACK_REPO_KEY][relativePath] = false;
-        await writeJvlConfig(this.fs, folder.uri.fsPath, config);
+        const updated = await updateJvlConfig(
+            this.fs,
+            folder.uri.fsPath,
+            (config) => {
+                config[JVL_TRACK_REPO_KEY][relativePath] = false;
+            },
+            this._outputChannel,
+        );
+        if (!updated) {
+            return false;
+        }
         this._projectConfigsLoaded = true;
         try {
             const real = await this.fs.realpath(targetRoot);
@@ -1381,7 +1399,7 @@ export class JjRepositoryManager implements HostDisposable {
      * Clears all registered repositories, firing didClose events and disposing of them.
      * Keeps the manager itself active for subsequent use.
      */
-    async clear(): Promise<void> {
+    async clear(options: { preserveStorage?: boolean } = {}): Promise<void> {
         this._outputChannel.info(`[RepositoryManager] Clearing ${this._repositories.length} repositories`);
 
         // 1. Await any active or queued scan
@@ -1423,8 +1441,10 @@ export class JjRepositoryManager implements HostDisposable {
             }
         }
 
-        await this._host.storage.update(JjRepositoryManager.DISCOVERED_REPOS_KEY, undefined);
-        await this._host.storage.update(JjRepositoryManager.LAST_FOCUSED_REPO_KEY, undefined);
+        if (!options.preserveStorage) {
+            await this._host.storage.update(JjRepositoryManager.DISCOVERED_REPOS_KEY, undefined);
+            await this._host.storage.update(JjRepositoryManager.LAST_FOCUSED_REPO_KEY, undefined);
+        }
 
         this.fireEvent(this._onDidChangeRepositories, []);
 

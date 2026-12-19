@@ -17,6 +17,11 @@ export interface JvlConfig {
     'track-repo': Record<string, boolean>;
 }
 
+export type JvlConfigReadResult =
+    | { status: 'ok'; config: JvlConfig }
+    | { status: 'missing'; config: JvlConfig }
+    | { status: 'corrupt'; config: JvlConfig; reason: string };
+
 export function emptyJvlConfig(): JvlConfig {
     return { [JVL_TRACK_REPO_KEY]: {} };
 }
@@ -71,42 +76,70 @@ function formatJvlConfig(config: JvlConfig): string {
     return `${JSON.stringify({ [JVL_TRACK_REPO_KEY]: sorted }, null, 2)}\n`;
 }
 
-export async function readJvlConfig(fs: HostFs, rootDir: string, logger?: LoggerChannel): Promise<JvlConfig> {
+/**
+ * Reads the config without hiding corruption. Writes must use this so a malformed
+ * file is reported and skipped instead of being overwritten with an empty map.
+ */
+export async function readJvlConfigStrict(
+    fs: HostFs,
+    rootDir: string,
+    logger?: LoggerChannel,
+): Promise<JvlConfigReadResult> {
     const configPath = getJvlConfigPath(rootDir);
     if (!(await fs.exists(configPath))) {
-        return emptyJvlConfig();
+        return { status: 'missing', config: emptyJvlConfig() };
     }
+
+    let raw: string;
     try {
-        const raw = await fs.readTextFile(configPath);
-        const parsed: unknown = JSON.parse(raw);
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-            logger?.warn(`[JvlConfig] Invalid config ${configPath}: expected a JSON object`);
-            return emptyJvlConfig();
-        }
-        const rawMap = (parsed as Record<string, unknown>)[JVL_TRACK_REPO_KEY];
-        if (rawMap === undefined) {
-            return emptyJvlConfig();
-        }
-        if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) {
-            logger?.warn(`[JvlConfig] Invalid "${JVL_TRACK_REPO_KEY}" in ${configPath}: expected an object`);
-            return emptyJvlConfig();
-        }
-        const trackRepo: Record<string, boolean> = {};
-        for (const [rawKey, value] of Object.entries(rawMap as Record<string, unknown>)) {
-            if (typeof value !== 'boolean') {
-                continue;
-            }
-            const key = normalizeRepoKey(rawKey);
-            if (key.length > 0) {
-                trackRepo[key] = value;
-            }
-        }
-        return { [JVL_TRACK_REPO_KEY]: trackRepo };
+        raw = await fs.readTextFile(configPath);
     } catch (err: unknown) {
-        const message = err instanceof Error ? err.message : String(err);
-        logger?.warn(`[JvlConfig] Failed to parse ${configPath}: ${message}`);
-        return emptyJvlConfig();
+        const reason = err instanceof Error ? err.message : String(err);
+        logger?.warn(`[JvlConfig] Failed to read ${configPath}: ${reason}`);
+        return { status: 'corrupt', config: emptyJvlConfig(), reason };
     }
+
+    let parsed: unknown;
+    try {
+        parsed = JSON.parse(raw);
+    } catch (err: unknown) {
+        const reason = err instanceof Error ? err.message : String(err);
+        logger?.warn(`[JvlConfig] Failed to parse ${configPath}: ${reason}`);
+        return { status: 'corrupt', config: emptyJvlConfig(), reason };
+    }
+
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        const reason = 'expected a JSON object';
+        logger?.warn(`[JvlConfig] Invalid config ${configPath}: ${reason}`);
+        return { status: 'corrupt', config: emptyJvlConfig(), reason };
+    }
+
+    const rawMap = (parsed as Record<string, unknown>)[JVL_TRACK_REPO_KEY];
+    if (rawMap === undefined) {
+        return { status: 'ok', config: emptyJvlConfig() };
+    }
+    if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) {
+        const reason = `"${JVL_TRACK_REPO_KEY}" must be an object`;
+        logger?.warn(`[JvlConfig] Invalid "${JVL_TRACK_REPO_KEY}" in ${configPath}: ${reason}`);
+        return { status: 'corrupt', config: emptyJvlConfig(), reason };
+    }
+
+    const trackRepo: Record<string, boolean> = {};
+    for (const [rawKey, value] of Object.entries(rawMap as Record<string, unknown>)) {
+        if (typeof value !== 'boolean') {
+            continue;
+        }
+        const key = normalizeRepoKey(rawKey);
+        if (key.length > 0) {
+            trackRepo[key] = value;
+        }
+    }
+    return { status: 'ok', config: { [JVL_TRACK_REPO_KEY]: trackRepo } };
+}
+
+export async function readJvlConfig(fs: HostFs, rootDir: string, logger?: LoggerChannel): Promise<JvlConfig> {
+    const result = await readJvlConfigStrict(fs, rootDir, logger);
+    return result.config;
 }
 
 async function ensureJvlGitignore(fs: HostFs, rootDir: string): Promise<void> {
@@ -117,16 +150,92 @@ async function ensureJvlGitignore(fs: HostFs, rootDir: string): Promise<void> {
     }
 }
 
-export async function writeJvlConfig(fs: HostFs, rootDir: string, config: JvlConfig): Promise<void> {
+let atomicWriteCounter = 0;
+
+async function writeJvlConfigUnlocked(fs: HostFs, rootDir: string, config: JvlConfig): Promise<void> {
     await ensureJvlGitignore(fs, rootDir);
-    await fs.writeTextFile(getJvlConfigPath(rootDir), formatJvlConfig(config));
+    const configPath = getJvlConfigPath(rootDir);
+    const content = formatJvlConfig(config);
+    if (!fs.rename) {
+        await fs.writeTextFile(configPath, content);
+        return;
+    }
+    atomicWriteCounter += 1;
+    const tempPath = `${configPath}.tmp-${atomicWriteCounter}`;
+    try {
+        await fs.writeTextFile(tempPath, content);
+        await fs.rename(tempPath, configPath);
+    } catch (err: unknown) {
+        await fs.unlink(tempPath).catch(() => {});
+        throw err;
+    }
+}
+
+const configLocks = new Map<string, Promise<unknown>>();
+
+function getLockKey(rootDir: string): string {
+    return path.normalize(rootDir).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+}
+
+/** Serializes read-modify-write operations for one workspace folder. */
+async function withConfigLock<T>(rootDir: string, task: () => Promise<T>): Promise<T> {
+    const key = getLockKey(rootDir);
+    const previous = configLocks.get(key) ?? Promise.resolve();
+    const run = previous.catch(() => {}).then(task);
+    const tail = run.catch(() => {});
+    configLocks.set(key, tail);
+    try {
+        return await run;
+    } finally {
+        if (configLocks.get(key) === tail) {
+            configLocks.delete(key);
+        }
+    }
+}
+
+export async function writeJvlConfig(fs: HostFs, rootDir: string, config: JvlConfig): Promise<void> {
+    await withConfigLock(rootDir, () => writeJvlConfigUnlocked(fs, rootDir, config));
 }
 
 /**
- * Rebuilds `<root>/.jvl/jvl-config.json` from the scanned repositories:
- * - untracked (`false`) entries are kept so hidden repositories stay hidden;
- * - discovered repositories default to tracked (`true`);
- * - stale tracked entries are dropped.
+ * Applies one explicit user change (e.g. untrack) under the config lock.
+ * Returns false without writing when the existing file is corrupt.
+ */
+export async function updateJvlConfig(
+    fs: HostFs,
+    rootDir: string,
+    updater: (config: JvlConfig) => void,
+    logger?: LoggerChannel,
+): Promise<boolean> {
+    return withConfigLock(rootDir, async () => {
+        const result = await readJvlConfigStrict(fs, rootDir, logger);
+        if (result.status === 'corrupt') {
+            logger?.warn(`[JvlConfig] Skipping update: ${getJvlConfigPath(rootDir)} is corrupt`);
+            return false;
+        }
+        const next: JvlConfig = {
+            [JVL_TRACK_REPO_KEY]: { ...result.config[JVL_TRACK_REPO_KEY] },
+        };
+        updater(next);
+        const configPath = getJvlConfigPath(rootDir);
+        const nextContent = formatJvlConfig(next);
+        if (result.status === 'ok') {
+            const currentContent = await fs.readTextFile(configPath).catch(() => undefined);
+            if (currentContent === nextContent) {
+                await ensureJvlGitignore(fs, rootDir);
+                return true;
+            }
+        }
+        await writeJvlConfigUnlocked(fs, rootDir, next);
+        return true;
+    });
+}
+
+/**
+ * Merges scanned repositories into `<root>/.jvl/jvl-config.json`:
+ * - existing entries (both `true` and `false`) are never removed by a scan;
+ * - newly discovered repositories are added as `true`;
+ * - corrupt files are skipped, never overwritten.
  * Does not create `.jvl` when there is nothing to record.
  */
 export async function syncJvlConfig(
@@ -135,31 +244,34 @@ export async function syncJvlConfig(
     discoveredRelativePaths: readonly string[],
     logger?: LoggerChannel,
 ): Promise<void> {
-    const configPath = getJvlConfigPath(rootDir);
-    const hasConfig = await fs.exists(configPath);
-    const existing = await readJvlConfig(fs, rootDir, logger);
-    const existingMap = existing[JVL_TRACK_REPO_KEY];
-    const next: Record<string, boolean> = {};
-    for (const [key, tracked] of Object.entries(existingMap)) {
-        if (!tracked) {
-            next[normalizeRepoKey(key)] = false;
+    await withConfigLock(rootDir, async () => {
+        const result = await readJvlConfigStrict(fs, rootDir, logger);
+        if (result.status === 'corrupt') {
+            logger?.warn(`[JvlConfig] Skipping sync: ${getJvlConfigPath(rootDir)} is corrupt`);
+            return;
         }
-    }
-    for (const relativePath of discoveredRelativePaths) {
-        const key = normalizeRepoKey(relativePath);
-        if (key.length === 0 || key === '.') {
-            continue;
+        const hasConfig = result.status === 'ok';
+        const next: Record<string, boolean> = { ...result.config[JVL_TRACK_REPO_KEY] };
+        for (const relativePath of discoveredRelativePaths) {
+            const key = normalizeRepoKey(relativePath);
+            if (key.length === 0 || key === '.') {
+                continue;
+            }
+            if (!(key in next)) {
+                next[key] = true;
+            }
         }
-        next[key] = existingMap[key] !== false;
-    }
-    if (!hasConfig && Object.keys(next).length === 0) {
-        return;
-    }
-    const nextContent = formatJvlConfig({ [JVL_TRACK_REPO_KEY]: next });
-    const currentContent = hasConfig ? await fs.readTextFile(configPath).catch(() => undefined) : undefined;
-    if (currentContent === nextContent) {
-        await ensureJvlGitignore(fs, rootDir);
-        return;
-    }
-    await writeJvlConfig(fs, rootDir, { [JVL_TRACK_REPO_KEY]: next });
+        if (!hasConfig && Object.keys(next).length === 0) {
+            return;
+        }
+        const nextConfig: JvlConfig = { [JVL_TRACK_REPO_KEY]: next };
+        const nextContent = formatJvlConfig(nextConfig);
+        const configPath = getJvlConfigPath(rootDir);
+        const currentContent = hasConfig ? await fs.readTextFile(configPath).catch(() => undefined) : undefined;
+        if (currentContent === nextContent) {
+            await ensureJvlGitignore(fs, rootDir);
+            return;
+        }
+        await writeJvlConfigUnlocked(fs, rootDir, nextConfig);
+    });
 }

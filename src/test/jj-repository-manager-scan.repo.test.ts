@@ -7,6 +7,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { JjRepositoryManager } from '../core/jj-repository-manager';
+import { getJvlConfigPath, JVL_TRACK_REPO_KEY } from '../core/jvl-config';
 import { Uri } from '../core/uri-utils';
 import { FakeHostEnvironment } from './fake-host-environment';
 import { TestRepo } from './test-repo';
@@ -22,14 +23,18 @@ describe('JjRepositoryManager scan depth', () => {
     let host: FakeHostEnvironment;
     let manager: JjRepositoryManager | undefined;
     const repos: TestRepo[] = [];
-    let usedPatterns: string[] = [];
+    let findFilesCalls = 0;
 
     beforeEach(() => {
         workspaceRoot = fs.mkdtempSync(path.join(process.cwd(), 'tmp', 'scan-probe-'));
         host = new FakeHostEnvironment();
         host.workspace.addFolder(Uri.file(workspaceRoot));
+        host.workspace.findFiles = async () => {
+            findFilesCalls += 1;
+            return [];
+        };
         repos.length = 0;
-        usedPatterns = [];
+        findFilesCalls = 0;
     });
 
     afterEach(async () => {
@@ -48,54 +53,17 @@ describe('JjRepositoryManager scan depth', () => {
         return repo;
     }
 
-    /** Minimal glob: `*` = immediate children, `**` = recursive. */
-    function installFindFiles(): void {
-        host.workspace.findFiles = async (pattern: string) => {
-            usedPatterns.push(pattern);
-            const matches: Uri[] = [];
-            const marker = '.jj/working_copy/type';
-
-            const walk = (dir: string, depth: number) => {
-                let entries: fs.Dirent[];
-                try {
-                    entries = fs.readdirSync(dir, { withFileTypes: true });
-                } catch {
-                    return;
-                }
-                for (const entry of entries) {
-                    if (!entry.isDirectory()) {
-                        continue;
-                    }
-                    const child = path.join(dir, entry.name);
-                    if (fs.existsSync(path.join(child, marker))) {
-                        matches.push(Uri.file(path.join(child, marker)));
-                    }
-                    // `**` descends everywhere; `*` only looks at immediate children.
-                    if (pattern.startsWith('**')) {
-                        walk(child, depth + 1);
-                    }
-                }
-            };
-
-            walk(workspaceRoot, 0);
-            return matches;
-        };
-    }
-
-    test('registers only the workspace root and its immediate subdirectories', async () => {
+    test('registers only the workspace root and its immediate subdirectories via direct readdir', async () => {
         createRepo('lvl1');
         createRepo(path.join('lvl1', 'lvl2'));
         createRepo(path.join('tmp', 'scratch-repo'));
-        installFindFiles();
 
         manager = new JjRepositoryManager(createMockLogOutputChannel(), host);
         await manager.scanForRepositories();
 
         const registered = manager.repositories.map((r) => path.resolve(r.rootUri.fsPath).toLowerCase());
         const root = path.resolve(workspaceRoot).toLowerCase();
-        expect(usedPatterns).toContain('*/.jj/working_copy/type');
-        expect(usedPatterns).not.toContain('**/.jj/working_copy/type');
-
+        expect(findFilesCalls).toBe(0);
         expect(registered, `registered=${registered.join(' | ')}`).toContain(path.join(root, 'lvl1'));
         expect(registered).not.toContain(path.join(root, 'lvl1', 'lvl2'));
         expect(registered).not.toContain(path.join(root, 'tmp', 'scratch-repo'));
@@ -104,14 +72,12 @@ describe('JjRepositoryManager scan depth', () => {
     test('detectSubRepositories=false registers only the workspace root', async () => {
         host.config.set('detectSubRepositories', false);
         createRepo('lvl1');
-        installFindFiles();
 
         manager = new JjRepositoryManager(createMockLogOutputChannel(), host);
         await manager.scanForRepositories();
 
         const registered = manager.repositories.map((r) => path.resolve(r.rootUri.fsPath).toLowerCase());
         const root = path.resolve(workspaceRoot).toLowerCase();
-        expect(usedPatterns).toEqual([]);
         expect(registered).not.toContain(path.join(root, 'lvl1'));
     });
 
@@ -119,15 +85,30 @@ describe('JjRepositoryManager scan depth', () => {
         host.config.set('autoRepositoryDetection', 'subFolders');
         createRepo('lvl1');
         createRepo(path.join('lvl1', 'lvl2'));
-        installFindFiles();
 
         manager = new JjRepositoryManager(createMockLogOutputChannel(), host);
         await manager.scanForRepositories();
 
         const registered = manager.repositories.map((r) => path.resolve(r.rootUri.fsPath).toLowerCase());
         const root = path.resolve(workspaceRoot).toLowerCase();
-        expect(usedPatterns).toEqual(['*/.jj/working_copy/type']);
         expect(registered, `registered=${registered.join(' | ')}`).toContain(path.join(root, 'lvl1'));
         expect(registered).not.toContain(path.join(root, 'lvl1', 'lvl2'));
+    });
+
+    test('scan merges discovered repos into existing config and keeps tracked entries', async () => {
+        createRepo('lvl1');
+        fs.mkdirSync(path.join(workspaceRoot, '.jvl'), { recursive: true });
+        fs.writeFileSync(
+            getJvlConfigPath(workspaceRoot),
+            `${JSON.stringify({ [JVL_TRACK_REPO_KEY]: { keep: true, hidden: false } }, null, 2)}\n`,
+        );
+
+        manager = new JjRepositoryManager(createMockLogOutputChannel(), host);
+        await manager.scanForRepositories();
+
+        const config = JSON.parse(fs.readFileSync(getJvlConfigPath(workspaceRoot), 'utf8')) as {
+            'track-repo': Record<string, boolean>;
+        };
+        expect(config[JVL_TRACK_REPO_KEY]).toEqual({ hidden: false, keep: true, lvl1: true });
     });
 });

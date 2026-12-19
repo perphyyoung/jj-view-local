@@ -388,7 +388,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<Api> {
         reposWebviewProvider.beginReload();
         changesWebviewProvider.beginReload();
         try {
-            await repositoryManager.clear();
+            // Keep the persisted repository cache until the scan succeeds, so a failed or
+            // partial refresh cannot leave the next startup with an empty cache.
+            await repositoryManager.clear({ preserveStorage: true });
             await repositoryManager.scanForRepositories();
 
             const repos = repositoryManager.repositories;
