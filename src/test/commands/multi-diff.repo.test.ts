@@ -7,6 +7,7 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { showMultiFileDiffCommand } from '../../core/commands/multi-diff';
+import { NodeHostSystem } from '../../core/host/node-host-system';
 import type { JjRepository } from '../../core/jj-repository';
 import { JjService, NO_OP_LOGGER } from '../../core/jj-service';
 import { FakeCommandContext } from '../fake-host-environment';
@@ -22,7 +23,7 @@ describe('showMultiFileDiffCommand', () => {
     beforeEach(() => {
         repo = new TestRepo();
         repo.init();
-        jj = new JjService(repo.path, NO_OP_LOGGER);
+        jj = new JjService(repo.path, NO_OP_LOGGER, { system: new NodeHostSystem() });
         mockJjRepo = createMock<JjRepository>({ jj });
         ctx = new FakeCommandContext(mockJjRepo);
     });

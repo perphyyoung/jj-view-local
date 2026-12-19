@@ -8,6 +8,7 @@ import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
 import { ChangeDetectionManager } from '../core/change-detection-manager';
 import { DirectoryWatcher } from '../core/directory-watcher';
+import { NodeHostSystem } from '../core/host/node-host-system';
 import { JjService, NO_OP_LOGGER } from '../core/jj-service';
 import type { Poller } from '../core/poller';
 import type { LoggerChannel } from '../utils/output-channel';
@@ -30,7 +31,7 @@ describe('ChangeDetectionManager native watcher integration', () => {
         repo.init();
         repo.ensureStore();
 
-        jj = new JjService(repo.path, NO_OP_LOGGER);
+        jj = new JjService(repo.path, NO_OP_LOGGER, { system: new NodeHostSystem() });
         host = new FakeHostEnvironment();
 
         outputChannel = createMockLogOutputChannel({
@@ -240,12 +241,16 @@ describe('ChangeDetectionManager native watcher integration', () => {
 
         it('handles op_heads changes in non-default workspace', async () => {
             const secondRepo = repo.workspaceAdd('second_workspace');
-            const secondJj = new JjService(secondRepo.path, {
-                info: () => {},
-                warn: () => {},
-                error: () => {},
-                debug: () => {},
-            });
+            const secondJj = new JjService(
+                secondRepo.path,
+                {
+                    info: () => {},
+                    warn: () => {},
+                    error: () => {},
+                    debug: () => {},
+                },
+                { system: new NodeHostSystem() },
+            );
 
             changeManager = new ChangeDetectionManager(
                 secondRepo.path,

@@ -4,6 +4,7 @@
  */
 import * as cp from 'node:child_process';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { NodeHostSystem } from '../core/host/node-host-system';
 import { JjService } from '../core/jj-service';
 
 vi.mock('node:child_process');
@@ -15,12 +16,16 @@ describe('JjService Write Operation Timeout', () => {
     beforeEach(() => {
         vi.useFakeTimers();
         logs = [];
-        jjService = new JjService('/fake/path', {
-            info: (msg) => logs.push(msg),
-            warn: (msg) => logs.push(msg),
-            error: (msg) => logs.push(msg),
-            debug: (msg) => logs.push(msg),
-        });
+        jjService = new JjService(
+            '/fake/path',
+            {
+                info: (msg) => logs.push(msg),
+                warn: (msg) => logs.push(msg),
+                error: (msg) => logs.push(msg),
+                debug: (msg) => logs.push(msg),
+            },
+            { system: new NodeHostSystem() },
+        );
     });
 
     afterEach(() => {

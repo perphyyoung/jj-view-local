@@ -6,6 +6,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { NodeHostSystem } from '../../core/host/node-host-system';
 import { showJjError } from '../../core/host/ui-helpers';
 import { JjService, NO_OP_LOGGER } from '../../core/jj-service';
 import { FakeHostUi } from '../fake-host-environment';
@@ -20,7 +21,7 @@ describe('ui-helpers showJjError', () => {
     beforeEach(() => {
         repo = new TestRepo();
         repo.init();
-        jj = new JjService(repo.path, NO_OP_LOGGER);
+        jj = new JjService(repo.path, NO_OP_LOGGER, { system: new NodeHostSystem() });
         ui = new FakeHostUi();
     });
 

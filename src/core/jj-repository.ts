@@ -43,11 +43,15 @@ export class JjRepository implements Disposable {
         getNestedRepositoryRoots?: () => readonly string[],
     ) {
         this._outputChannel = outputChannel;
+        const system = host.system;
+        if (!system) {
+            throw new Error('JjRepository requires host.system');
+        }
         this._jj = new JjService(rootUri.fsPath, outputChannel, {
             binaryPath,
             getConfig: (key, defaultValue) => host.config.get(key, defaultValue),
             processTracker,
-            system: host.system,
+            system,
         });
         this._refreshQueue = new DebouncingQueue<RefreshPayload>(
             async (options) => {

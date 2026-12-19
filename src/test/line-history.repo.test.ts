@@ -5,6 +5,7 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { lineHistoryCommand } from '../core/commands/line-history';
+import { NodeHostSystem } from '../core/host/node-host-system';
 import type { JjRepository } from '../core/jj-repository';
 import { JjService, NO_OP_LOGGER } from '../core/jj-service';
 import { Uri } from '../core/uri-utils';
@@ -27,7 +28,7 @@ describe('lineHistoryCommand', () => {
             repo.describe(`change ${i}`);
             repo.new();
         }
-        jj = new JjService(repo.path, NO_OP_LOGGER);
+        jj = new JjService(repo.path, NO_OP_LOGGER, { system: new NodeHostSystem() });
         mockRepo = createMock<JjRepository>({
             rootUri: Uri.file(repo.path),
             jj,
@@ -64,7 +65,7 @@ describe('lineHistoryCommand', () => {
         const empty = new TestRepo();
         empty.init();
         try {
-            const emptyJj = new JjService(empty.path, NO_OP_LOGGER);
+            const emptyJj = new JjService(empty.path, NO_OP_LOGGER, { system: new NodeHostSystem() });
             const emptyRepo = createMock<JjRepository>({
                 rootUri: Uri.file(empty.path),
                 jj: emptyJj,

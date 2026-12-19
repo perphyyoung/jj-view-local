@@ -5,6 +5,7 @@
 
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { commitPromptCommand } from '../../core/commands/commit-prompt';
+import { NodeHostSystem } from '../../core/host/node-host-system';
 import type { JjRepository } from '../../core/jj-repository';
 import { JjService, NO_OP_LOGGER } from '../../core/jj-service';
 import { FakeCommandContext } from '../fake-host-environment';
@@ -20,7 +21,7 @@ describe('commitPromptCommand', () => {
     beforeEach(() => {
         repo = new TestRepo();
         repo.init();
-        jj = new JjService(repo.path, NO_OP_LOGGER);
+        jj = new JjService(repo.path, NO_OP_LOGGER, { system: new NodeHostSystem() });
         mockJjRepo = createMock<JjRepository>({ jj, refresh: vi.fn().mockResolvedValue(undefined) });
         ctx = new FakeCommandContext(mockJjRepo);
     });
@@ -96,7 +97,10 @@ describe('commitPromptCommand', () => {
     });
 
     test('handles errors during commit and displays error to user', async () => {
-        const brokenJj = new JjService(repo.path, NO_OP_LOGGER, { binaryPath: '/non/existent/jj' });
+        const brokenJj = new JjService(repo.path, NO_OP_LOGGER, {
+            system: new NodeHostSystem(),
+            binaryPath: '/non/existent/jj',
+        });
         const brokenRepo = createMock<JjRepository>({
             jj: brokenJj,
             refresh: vi.fn().mockResolvedValue(undefined),

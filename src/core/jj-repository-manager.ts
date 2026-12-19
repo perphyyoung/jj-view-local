@@ -630,11 +630,15 @@ export class JjRepositoryManager implements HostDisposable {
 
             const realDir = await this.fs.realpath(existingDir).catch(() => existingDir);
 
+            const system = this._host.system;
+            if (!system) {
+                return undefined;
+            }
             const jj = new JjService(realDir, NO_OP_LOGGER, {
                 binaryPath: this._binaryPath || 'jj',
                 getConfig: <T>(key: string, defaultValue?: T) => this._host.config.get(key, defaultValue as T),
                 processTracker: this._processTracker,
-                system: this._host.system,
+                system,
             });
             try {
                 const resolvedRoot = await jj.getRepoRoot();

@@ -5,6 +5,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { compareFileWithRevisionCommand } from '../../core/commands/compare-file-with-revision';
+import { NodeHostSystem } from '../../core/host/node-host-system';
 import type { JjRepository } from '../../core/jj-repository';
 import { JjService, NO_OP_LOGGER } from '../../core/jj-service';
 import { Uri } from '../../core/uri-utils';
@@ -21,7 +22,7 @@ describe('compareFileWithRevisionCommand', () => {
     beforeEach(() => {
         repo = new TestRepo();
         repo.init();
-        jj = new JjService(repo.path, NO_OP_LOGGER);
+        jj = new JjService(repo.path, NO_OP_LOGGER, { system: new NodeHostSystem() });
         mockJjRepo = createMock<JjRepository>({ jj });
         ctx = new FakeCommandContext(mockJjRepo);
     });

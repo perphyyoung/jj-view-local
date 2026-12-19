@@ -7,6 +7,7 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
 import { ChangeDetectionManager } from '../core/change-detection-manager';
+import { NodeHostSystem } from '../core/host/node-host-system';
 import { JjService, NO_OP_LOGGER } from '../core/jj-service';
 import type { LoggerChannel } from '../utils/output-channel';
 import { FakeHostEnvironment } from './fake-host-environment';
@@ -28,7 +29,7 @@ describe('ChangeDetectionManager gitignore filtering', () => {
         repo.init();
         repo.ensureStore();
 
-        jj = new JjService(repo.path, NO_OP_LOGGER);
+        jj = new JjService(repo.path, NO_OP_LOGGER, { system: new NodeHostSystem() });
         host = new FakeHostEnvironment();
 
         outputChannel = createMockLogOutputChannel({

@@ -5,6 +5,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { NodeHostSystem } from '../core/host/node-host-system';
 import { showJjError } from '../core/host/ui-helpers';
 import { JjService } from '../core/jj-service';
 import { FakeHostUi } from './fake-host-environment';
@@ -25,7 +26,7 @@ describe('Index Lock Error Handling', () => {
             repo.init();
 
             const mockLogger = createMockLogOutputChannel();
-            jjService = new JjService(repo.path, mockLogger);
+            jjService = new JjService(repo.path, mockLogger, { system: new NodeHostSystem() });
 
             // Create a fake lock file
             const lockPath = path.join(repo.path, '.git', 'index.lock');
@@ -88,7 +89,7 @@ describe('Index Lock Error Handling', () => {
             testRepo.init();
 
             const mockLogger = createMockLogOutputChannel();
-            jjService = new JjService(testRepo.path, mockLogger);
+            jjService = new JjService(testRepo.path, mockLogger, { system: new NodeHostSystem() });
         });
 
         test('adds Delete Lock File action for lock errors with repository root', async () => {
@@ -132,7 +133,9 @@ describe('Index Lock Error Handling', () => {
             // space now lives under the project (which is itself a jj repo), so a bare
             // directory would still resolve a root; stub the lookup to model "no repo".
             const emptyDirRepo = new TestRepo(); // not calling init()
-            const emptyJjService = new JjService(emptyDirRepo.path, createMockLogOutputChannel());
+            const emptyJjService = new JjService(emptyDirRepo.path, createMockLogOutputChannel(), {
+                system: new NodeHostSystem(),
+            });
             vi.spyOn(emptyJjService, 'getRepoRoot').mockRejectedValue(new Error('not a jj repository'));
 
             const ui = new FakeHostUi();

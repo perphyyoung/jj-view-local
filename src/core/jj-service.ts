@@ -10,7 +10,6 @@ import { DEFAULT_LOG_REVSET, isDefaultLogRevset } from '../utils/jj-utils';
 import { type LoggerChannel, NO_OP_LOGGER } from '../utils/output-channel';
 import { type LineAnnotation, parseAnnotationOutput } from './blame/line-blame';
 import { type HostSystem, type ProcessExecOptions, ProcessExitError, type TrackableProcess } from './host/host-system';
-import { NodeHostSystem } from './host/node-host-system';
 import type { IJjTrackedProcess, JjProcessTracker } from './jj-process-tracker';
 import {
     ChangesAndStatsOutputSchema,
@@ -85,7 +84,7 @@ export interface JjServiceOptions {
     binaryPath?: string;
     getConfig?: JjServiceConfigProvider;
     processTracker?: JjProcessTracker;
-    system?: HostSystem;
+    system: HostSystem;
 }
 
 export interface JjRunOptions {
@@ -148,12 +147,12 @@ export class JjService {
     constructor(
         public readonly workspaceRoot: string,
         public readonly logger: LoggerChannel = NO_OP_LOGGER,
-        options?: JjServiceOptions,
+        options: JjServiceOptions,
     ) {
-        this.binaryPath = options?.binaryPath ?? 'jj';
-        this._getConfig = options?.getConfig;
-        this.processTracker = options?.processTracker;
-        this.system = options?.system ?? new NodeHostSystem();
+        this.binaryPath = options.binaryPath ?? 'jj';
+        this._getConfig = options.getConfig;
+        this.processTracker = options.processTracker;
+        this.system = options.system;
         this._diffCache = new AsyncCache<string, { tempDir: string; expires: number }>({
             onEvict: (entry) => this.system.fs.rm(entry.tempDir, { recursive: true, force: true }).catch(() => {}),
         });

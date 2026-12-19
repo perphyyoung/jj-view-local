@@ -7,6 +7,7 @@ import * as cp from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { beforeEach, describe, expect, test } from 'vitest';
+import { NodeHostSystem } from '../core/host/node-host-system';
 import { JjService, NO_OP_LOGGER } from '../core/jj-service';
 import { buildGraph, TestRepo } from './test-repo';
 
@@ -18,7 +19,7 @@ describe('JjService repository discovery', () => {
         repo = new TestRepo();
         repo.init();
 
-        jjService = new JjService(repo.path, NO_OP_LOGGER);
+        jjService = new JjService(repo.path, NO_OP_LOGGER, { system: new NodeHostSystem() });
     });
 
     test('getWorkingCopyChanges detects added file', async () => {
@@ -71,12 +72,16 @@ describe('JjService repository discovery', () => {
 
     test('repository discovery in secondary workspace', async () => {
         const secondRepo = repo.workspaceAdd('second_ws');
-        const secondJj = new JjService(secondRepo.path, {
-            info: () => {},
-            warn: () => {},
-            error: () => {},
-            debug: () => {},
-        });
+        const secondJj = new JjService(
+            secondRepo.path,
+            {
+                info: () => {},
+                warn: () => {},
+                error: () => {},
+                debug: () => {},
+            },
+            { system: new NodeHostSystem() },
+        );
 
         const storePath = await secondJj.getRepoStorePath();
         const mainRoot = await secondJj.getMainWorkspaceRoot();

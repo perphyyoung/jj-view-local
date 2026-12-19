@@ -8,6 +8,7 @@ import * as fsSync from 'node:fs';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { beforeEach, describe, expect, test } from 'vitest';
+import { NodeHostSystem } from '../core/host/node-host-system';
 import { JjService, NO_OP_LOGGER } from '../core/jj-service';
 import { buildGraph, TestRepo } from './test-repo';
 import { makeTestTmpDirAsync } from './test-tmp-root';
@@ -19,7 +20,7 @@ describe('JjService diff writes', () => {
     beforeEach(() => {
         repo = new TestRepo();
         repo.init();
-        jjService = new JjService(repo.path, NO_OP_LOGGER);
+        jjService = new JjService(repo.path, NO_OP_LOGGER, { system: new NodeHostSystem() });
     });
 
     test('setFilesContent works in a subfolder workspace', async () => {
@@ -31,7 +32,7 @@ describe('JjService diff writes', () => {
             { label: 'child', parents: ['base'], files: { 'subfolder/file.txt': 'mod sub' } },
         ]);
 
-        const subfolderJjService = new JjService(subDir, NO_OP_LOGGER);
+        const subfolderJjService = new JjService(subDir, NO_OP_LOGGER, { system: new NodeHostSystem() });
         await subfolderJjService.setFilesContent(
             ids.child.changeId,
             new Map([['file.txt', 'updated from subfolder service']]),

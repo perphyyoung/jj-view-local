@@ -5,6 +5,7 @@
 
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { advanceBookmarkAndUploadCommand } from '../../core/commands/bookmark-advance-upload';
+import { NodeHostSystem } from '../../core/host/node-host-system';
 import type { JjRepository } from '../../core/jj-repository';
 import { JjService, NO_OP_LOGGER } from '../../core/jj-service';
 import { FakeCommandContext } from '../fake-host-environment';
@@ -28,7 +29,7 @@ describe('advanceBookmarkAndUploadCommand', () => {
         repo.addRemote('origin', remoteRepo.path);
         repo.config('git.push', '"origin"');
 
-        jj = new JjService(repo.path, NO_OP_LOGGER);
+        jj = new JjService(repo.path, NO_OP_LOGGER, { system: new NodeHostSystem() });
 
         mockJjRepo = createMock<JjRepository>({
             jj,

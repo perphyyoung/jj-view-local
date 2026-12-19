@@ -7,6 +7,7 @@ import * as assert from 'node:assert';
 import * as cp from 'node:child_process';
 import * as sinon from 'sinon';
 import * as vscode from 'vscode';
+import { NodeHostSystem } from '../core/host/node-host-system';
 import { JjService, NO_OP_LOGGER } from '../core/jj-service';
 import { checkGitColocation, resetGitColocationCheckForTesting } from '../vscode/git-colocation';
 import { TestRepo } from './test-repo';
@@ -20,7 +21,7 @@ suite('Git Colocation Integration Test Suite', () => {
         repo = new TestRepo();
         // Create a colocated repo
         cp.execFileSync('jj', ['git', 'init', '--colocate'], { cwd: repo.path, encoding: 'utf-8' });
-        jjService = new JjService(repo.path, NO_OP_LOGGER);
+        jjService = new JjService(repo.path, NO_OP_LOGGER, { system: new NodeHostSystem() });
     });
 
     suiteTeardown(() => {});
@@ -144,7 +145,7 @@ suite('Git Colocation Integration Test Suite', () => {
     test('should not show warning for pure Jujutsu repo (not colocated)', async () => {
         const pureRepo = new TestRepo();
         pureRepo.init();
-        const pureJjService = new JjService(pureRepo.path, NO_OP_LOGGER);
+        const pureJjService = new JjService(pureRepo.path, NO_OP_LOGGER, { system: new NodeHostSystem() });
 
         const showInformationMessageSpy = sandbox.stub(vscode.window, 'showInformationMessage');
         showInformationMessageSpy.resolves(undefined);

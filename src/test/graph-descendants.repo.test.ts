@@ -4,6 +4,7 @@
  */
 
 import { beforeEach, describe, expect, it } from 'vitest';
+import { NodeHostSystem } from '../core/host/node-host-system';
 import { JjService, NO_OP_LOGGER } from '../core/jj-service';
 import { computeDescendantCounts } from '../core/webview/log/utils/graph-descendants';
 import { buildGraph, TestRepo } from './test-repo';
@@ -15,7 +16,7 @@ describe('computeDescendantCounts', () => {
     beforeEach(() => {
         repo = new TestRepo();
         repo.init();
-        jj = new JjService(repo.path, NO_OP_LOGGER);
+        jj = new JjService(repo.path, NO_OP_LOGGER, { system: new NodeHostSystem() });
     });
 
     it('computes descendant counts in a linear stack', async () => {

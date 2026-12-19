@@ -11,6 +11,7 @@ import { Uri } from '../../core/uri-utils';
 import { FakeHostUi } from '../fake-host-environment';
 import { buildGraph, TestRepo } from '../test-repo';
 import '../vitest-utils';
+import { NodeHostSystem } from '../../core/host/node-host-system';
 
 describe('ui-helpers', () => {
     describe('promptSelectOrCreate', () => {
@@ -66,7 +67,7 @@ describe('ui-helpers', () => {
         beforeEach(() => {
             repo = new TestRepo();
             repo.init();
-            jj = new JjService(repo.path, NO_OP_LOGGER);
+            jj = new JjService(repo.path, NO_OP_LOGGER, { system: new NodeHostSystem() });
             ui = new FakeHostUi();
         });
 

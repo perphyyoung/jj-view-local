@@ -3,15 +3,14 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { type AsyncSubscription, type BackendType, type Event, subscribe } from '@parcel/watcher';
 import { toError } from '../utils/error-utils';
 import type { LoggerChannel } from '../utils/output-channel';
 import type { HostDisposable, HostEnvironment } from './host/host-environment';
-import type { HostWatcher, WatcherSubscription } from './host/host-system';
+import type { HostWatcher, WatchBackend, WatchEvent, WatcherSubscription } from './host/host-system';
 import { getRuntimePlatform } from './runtime-env';
 import { Uri } from './uri-utils';
 
-export type DirectoryWatcherCallback = (events: Event[]) => void;
+export type DirectoryWatcherCallback = (events: WatchEvent[]) => void;
 
 export interface ReconnectOptions {
     /** Initial retry delay in milliseconds (default: 1000) */
@@ -24,7 +23,7 @@ export interface ReconnectOptions {
 
 export interface DirectoryWatcherOptions {
     name?: string;
-    backend?: BackendType;
+    backend?: WatchBackend;
     host?: HostEnvironment;
     watcher?: HostWatcher;
     onReconnect?: () => void | Promise<void>;
@@ -45,7 +44,7 @@ export class DirectoryWatcher implements HostDisposable {
     private readonly _maxReconnectDelay: number;
     private readonly _maxRetries: number | undefined;
 
-    private _subscription: AsyncSubscription | WatcherSubscription | undefined;
+    private _subscription: WatcherSubscription | undefined;
     private _startPromise: Promise<void> | undefined;
     private _stopPromise: Promise<void> | undefined;
     private _reconnectPromise: Promise<void> | undefined;
@@ -55,7 +54,7 @@ export class DirectoryWatcher implements HostDisposable {
     private _retryCount = 0;
     private _disposed = false;
     private _stopped = false;
-    private _backend: Promise<BackendType | undefined>;
+    private _backend: Promise<WatchBackend | undefined>;
     private _lastIgnores: string[] = [];
     private readonly _instanceId = ++directoryWatcherInstanceCount;
     private _lastEventSignature: string | undefined;
@@ -133,7 +132,7 @@ export class DirectoryWatcher implements HostDisposable {
             }
             this.log(`[${this.name}] Starting (${backend}) watcher on: ${this.path}`);
 
-            const eventHandler = (err: Error | null, events: Event[]) => {
+            const eventHandler = (err: Error | null, events: WatchEvent[]) => {
                 if (err) {
                     this.logError(`[${this.name}] Error`, err);
                     this.handleSubscriptionError(err);
@@ -159,9 +158,10 @@ export class DirectoryWatcher implements HostDisposable {
             };
 
             const watcher = this.watcher;
-            const sub = watcher
-                ? await watcher.watch(this.path, eventHandler, { ignore: ignores, backend })
-                : await subscribe(this.path, eventHandler, { ignore: ignores, backend });
+            if (!watcher) {
+                throw new Error(`[${this.name}] No watcher configured`);
+            }
+            const sub = await watcher.watch(this.path, eventHandler, { ignore: ignores, backend });
 
             if (this._disposed || this._stopped) {
                 try {

@@ -5,6 +5,7 @@
 
 import * as cp from 'node:child_process';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { NodeHostSystem } from '../core/host/node-host-system';
 import { JjService, NO_OP_LOGGER } from '../core/jj-service';
 
 // Mock node:child_process to control execution and simulate hangs
@@ -16,7 +17,7 @@ describe('JjService Timeout Tests', () => {
     beforeEach(() => {
         // Ensure a clean timer state from any previous test file.
         vi.useRealTimers();
-        jjService = new JjService('/mock/root', NO_OP_LOGGER);
+        jjService = new JjService('/mock/root', NO_OP_LOGGER, { system: new NodeHostSystem() });
         // Keep process.nextTick/setImmediate real: fsPromises.stat (used by the getRepoRoot
         // fast path) schedules its callback through them, which fake timers would swallow.
         vi.useFakeTimers({
@@ -108,7 +109,7 @@ describe('JjService Timeout Tests', () => {
     test('clears timeout timer on read operation completion', async () => {
         const warnSpy = vi.fn();
         const logger = { ...NO_OP_LOGGER, warn: warnSpy };
-        const service = new JjService('/mock/root', logger);
+        const service = new JjService('/mock/root', logger, { system: new NodeHostSystem() });
 
         vi.mocked(cp.execFile).mockImplementation((_cmd, _args, _opts, callback) => {
             if (typeof callback === 'function') {
@@ -139,7 +140,7 @@ describe('JjService Timeout Tests', () => {
             return defaultValue;
         });
 
-        const service = new JjService('/mock/root', NO_OP_LOGGER, { getConfig });
+        const service = new JjService('/mock/root', NO_OP_LOGGER, { system: new NodeHostSystem(), getConfig });
         const readPromise = service.getRepoRoot();
         readPromise.catch(() => {}); // Prevent unhandled rejection
 

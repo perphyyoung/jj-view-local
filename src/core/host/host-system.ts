@@ -81,9 +81,11 @@ export interface WatcherSubscription {
     unsubscribe(): Promise<void>;
 }
 
+export type WatchBackend = 'watchman' | 'inotify' | 'windows' | 'fs-events' | 'brute-force';
+
 export interface WatchOptions {
     readonly ignore?: readonly string[];
-    readonly backend?: string;
+    readonly backend?: WatchBackend;
 }
 
 export interface HostWatcher {

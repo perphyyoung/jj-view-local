@@ -6,6 +6,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { NodeHostSystem } from '../core/host/node-host-system';
 import { JjService, NO_OP_LOGGER } from '../core/jj-service';
 import { buildGraph, TestRepo } from './test-repo';
 
@@ -17,7 +18,7 @@ describe('JjService commit and file commands', () => {
         repo = new TestRepo();
         repo.init();
 
-        jjService = new JjService(repo.path, NO_OP_LOGGER);
+        jjService = new JjService(repo.path, NO_OP_LOGGER, { system: new NodeHostSystem() });
     });
 
     afterEach(() => {});
@@ -47,7 +48,7 @@ describe('JjService commit and file commands', () => {
     });
 
     test('describe with revision updates specific commit', async () => {
-        const jj = new JjService(repo.path, NO_OP_LOGGER);
+        const jj = new JjService(repo.path, NO_OP_LOGGER, { system: new NodeHostSystem() });
         repo.new([], 'parent');
         const parentId = repo.getChangeId('@');
         repo.new([], 'child');

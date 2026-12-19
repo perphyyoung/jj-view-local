@@ -5,6 +5,7 @@
 
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { deleteBookmarkCommand } from '../../core/commands/bookmark-delete';
+import { NodeHostSystem } from '../../core/host/node-host-system';
 import type { JjRepository } from '../../core/jj-repository';
 import { JjService, NO_OP_LOGGER } from '../../core/jj-service';
 import { FakeCommandContext } from '../fake-host-environment';
@@ -20,7 +21,7 @@ describe('deleteBookmarkCommand', () => {
     beforeEach(() => {
         repo = new TestRepo();
         repo.init();
-        jj = new JjService(repo.path, NO_OP_LOGGER);
+        jj = new JjService(repo.path, NO_OP_LOGGER, { system: new NodeHostSystem() });
         mockJjRepo = createMock<JjRepository>({
             jj,
             refresh: vi.fn().mockResolvedValue(undefined),
@@ -74,7 +75,10 @@ describe('deleteBookmarkCommand', () => {
     });
 
     test('handles errors during bookmark deletion and displays error', async () => {
-        const brokenJj = new JjService(repo.path, NO_OP_LOGGER, { binaryPath: '/non/existent/jj' });
+        const brokenJj = new JjService(repo.path, NO_OP_LOGGER, {
+            system: new NodeHostSystem(),
+            binaryPath: '/non/existent/jj',
+        });
         const brokenRepo = createMock<JjRepository>({
             jj: brokenJj,
             refresh: vi.fn().mockResolvedValue(undefined),

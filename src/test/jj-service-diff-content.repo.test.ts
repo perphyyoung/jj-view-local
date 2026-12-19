@@ -6,6 +6,7 @@
 import * as fsSync from 'node:fs';
 import * as path from 'node:path';
 import { beforeEach, describe, expect, test } from 'vitest';
+import { NodeHostSystem } from '../core/host/node-host-system';
 import { JjService, NO_OP_LOGGER } from '../core/jj-service';
 import { buildGraph, TestRepo } from './test-repo';
 
@@ -16,7 +17,7 @@ describe('JjService diff content', () => {
     beforeEach(() => {
         repo = new TestRepo();
         repo.init();
-        jjService = new JjService(repo.path, NO_OP_LOGGER);
+        jjService = new JjService(repo.path, NO_OP_LOGGER, { system: new NodeHostSystem() });
     });
 
     test('getDiffForRevision handles thundering herd concurrently', async () => {

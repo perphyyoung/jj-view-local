@@ -6,6 +6,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DiffTabCleaner } from '../core/diff-tab-cleaner';
 import type { HostDiffTab } from '../core/host/host-environment';
+import { NodeHostSystem } from '../core/host/node-host-system';
 import { JjService, NO_OP_LOGGER } from '../core/jj-service';
 import { getFsPathFromUri, Uri } from '../core/uri-utils';
 import { FakeHostEnvironment } from './fake-host-environment';
@@ -41,7 +42,7 @@ describe('Diff Tab Cleaner', () => {
     beforeEach(async () => {
         repo = new TestRepo();
         repo.init();
-        jj = new JjService(repo.path, NO_OP_LOGGER);
+        jj = new JjService(repo.path, NO_OP_LOGGER, { system: new NodeHostSystem() });
         host = new FakeHostEnvironment();
 
         const belongsToRepo = (uri: Uri) => {

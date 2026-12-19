@@ -3,12 +3,12 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import type { BackendType } from '@parcel/watcher';
 import path from 'pathe';
 import { toError } from '../utils/error-utils';
 import type { LoggerChannel } from '../utils/output-channel';
 import { DirectoryWatcher } from './directory-watcher';
 import type { HostDisposable, HostEnvironment } from './host/host-environment';
+import type { WatchBackend } from './host/host-system';
 import type { JjService } from './jj-service';
 import { Poller } from './poller';
 import { getRuntimeEnv } from './runtime-env';
@@ -144,7 +144,7 @@ export class ChangeDetectionManager implements HostDisposable {
             checkVersion?: boolean;
         }) => Promise<void>,
         private readonly host: HostEnvironment,
-        private readonly watcherBackend?: BackendType,
+        private readonly watcherBackend?: WatchBackend,
         /** Only the focused repository refreshes when the window becomes active. */
         private readonly isFocused: () => boolean = () => true,
         /**

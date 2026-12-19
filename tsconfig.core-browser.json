@@ -15,5 +15,6 @@
         "noUnusedParameters": true,
         "noUnusedLocals": true
     },
-    "include": ["src/core/webview/**/*.ts", "src/core/webview/**/*.tsx"]
+    "include": ["src/core/**/*.ts", "src/core/**/*.tsx"],
+    "exclude": ["src/core/host/node-host-system.ts"]
 }

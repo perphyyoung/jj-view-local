@@ -4,6 +4,7 @@
  */
 
 import { beforeEach, describe, expect, test } from 'vitest';
+import { NodeHostSystem } from '../core/host/node-host-system';
 import { JjService, NO_OP_LOGGER } from '../core/jj-service';
 import { ScopedTestRepo, TestRepo } from './test-repo';
 
@@ -15,7 +16,7 @@ describe('JjService upload', () => {
         repo = new TestRepo();
         repo.init();
 
-        jjService = new JjService(repo.path, NO_OP_LOGGER);
+        jjService = new JjService(repo.path, NO_OP_LOGGER, { system: new NodeHostSystem() });
     });
 
     describe('upload', () => {
