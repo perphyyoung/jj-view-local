@@ -3,7 +3,7 @@
     "publisher": "perphyyoung",
     "displayName": "JJ View Local (unofficial fork)",
     "description": "Local-first fork of JJ View: Jujutsu (jj) version control in VS Code, fully offline by default.",
-    "version": "3.4.9",
+    "version": "3.5.0",
     "packageManager": "pnpm@12.18.0",
     "license": "Apache-2.0",
     "author": "perphyyoung",
@@ -369,6 +369,11 @@
                 "title": "Sort Repositories",
                 "category": "JJ View Local",
                 "icon": "$(sort-precedence)"
+            },
+            {
+                "command": "jj-view.untrackRepository",
+                "title": "Untrack Repository",
+                "category": "JJ View Local"
             },
             {
                 "command": "jj-view.restore",
@@ -929,6 +934,12 @@
                     "command": "jj-view.splitFileIntoCommitBelow",
                     "group": "3_split@2",
                     "when": "scmResourceState =~ /\\bjj\\.resource\\.allowSplitCommit\\b/"
+                }
+            ],
+            "jvl/repo/context": [
+                {
+                    "command": "jj-view.untrackRepository",
+                    "group": "1_repo@1"
                 }
             ],
             "webview/context": [

@@ -74,6 +74,7 @@ type HostMessage =
       }
     | { type: 'commit'; payload: { root: string; description: string } }
     | { type: 'setDescription'; payload: { root: string; description: string } }
+    | { type: 'untrackRepository'; payload: { root: string } }
     | { type: 'refresh'; payload?: { root?: string } };
 
 /**
@@ -725,6 +726,11 @@ export class VsCodeChangesWebviewProvider implements vscode.WebviewViewProvider,
                 if (repo) {
                     this._repositoryManager.setFocusedRepository(repo);
                 }
+                return;
+            }
+            case 'untrackRepository': {
+                await this._repositoryManager.untrackRepository(message.payload.root);
+                this._postState();
                 return;
             }
             case 'refresh': {

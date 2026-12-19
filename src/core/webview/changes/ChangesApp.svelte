@@ -271,7 +271,21 @@ function closeContextMenu(): void {
 }
 
 function handleMenuSelect(command: string): void {
-    dispatchAction(command, contextMenu.payload);
+    const payload = contextMenu.payload;
+    if (command === 'jj-view.untrackRepository') {
+        const root =
+            typeof payload === 'object' &&
+            payload !== null &&
+            typeof (payload as { repoRoot?: unknown }).repoRoot === 'string'
+                ? (payload as { repoRoot: string }).repoRoot
+                : undefined;
+        if (root) {
+            post({ type: 'untrackRepository', payload: { root } });
+        }
+        closeContextMenu();
+        return;
+    }
+    dispatchAction(command, payload);
     closeContextMenu();
 }
 
@@ -305,6 +319,11 @@ $effect(() => {
                         class:is-focused={repo.root === focusedRoot}
                         role="listitem"
                         data-testid="jj-repo-row"
+                        data-vscode-context={JSON.stringify({
+                            menuId: 'jvl/repo/context',
+                            repoRoot: repo.root,
+                            preventDefaultContextMenuItems: true,
+                        })}
                     >
                         <button
                             type="button"

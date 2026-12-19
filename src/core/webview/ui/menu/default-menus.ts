@@ -277,6 +277,11 @@ export const DEFAULT_PACKAGE_JSON_CONTRIBUTES: PackageJsonContributes = {
             icon: '$(empty-window)',
         },
         {
+            command: 'jj-view.untrackRepository',
+            title: 'Untrack Repository',
+            category: 'JJ View',
+        },
+        {
             command: 'jj-view.hideCommitAction.newChild',
             title: "Hide 'New Child'",
             category: 'JJ View',
@@ -662,6 +667,12 @@ export const DEFAULT_PACKAGE_JSON_CONTRIBUTES: PackageJsonContributes = {
                 command: 'jj-view.splitFileIntoCommitBelow',
                 group: '3_split@2',
                 when: 'scmResourceState =~ /\\bjj\\.resource\\.allowSplitCommit\\b/',
+            },
+        ],
+        'jvl/repo/context': [
+            {
+                command: 'jj-view.untrackRepository',
+                group: '1_repo@1',
             },
         ],
         'webview/context': [

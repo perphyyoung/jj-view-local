@@ -10,11 +10,12 @@ import { toError } from '../utils/error-utils';
 import { LruCache } from '../utils/lru-cache';
 import { type LoggerChannel, OutputChannel } from '../utils/output-channel';
 import { type Event, EventEmitter } from './host/events';
-import type { HostDisposable, HostEnvironment, HostStorage } from './host/host-environment';
+import type { HostDisposable, HostEnvironment, HostStorage, HostWorkspaceFolder } from './host/host-environment';
 import type { HostFs } from './host/host-system';
 import type { JjProcessTracker } from './jj-process-tracker';
 import { JjRepository } from './jj-repository';
 import { JjService, NO_OP_LOGGER } from './jj-service';
+import { getRelativeRepoPath, JVL_TRACK_REPO_KEY, readJvlConfig, syncJvlConfig, writeJvlConfig } from './jvl-config';
 import { getFsPathFromUri, parseCommitDetailsUri, Uri } from './uri-utils';
 
 interface DetectedRepoInfo {
@@ -33,6 +34,9 @@ export class JjRepositoryManager implements HostDisposable {
     private _disposables: HostDisposable[] = [];
     private readonly _dirToRepoRoot = new LruCache<string, string | null>({ maxEntries: 500 });
     private readonly _ignoredAbsolutePaths = new Set<string>();
+    /** Normalized absolute paths marked `false` in `<root>/.jvl/jvl-config.json`. */
+    private readonly _projectUntrackedPaths = new Set<string>();
+    private _projectConfigsLoaded = false;
     private readonly _closingPaths = new Set<string>();
     private readonly _pendingRegistrations = new Map<string, Promise<JjRepository | undefined>>();
     private readonly _pendingRepoRoots = new Map<string, Promise<string | undefined>>();
@@ -218,6 +222,7 @@ export class JjRepositoryManager implements HostDisposable {
         if (this._disposed) {
             return;
         }
+        await this.reloadProjectConfigs();
 
         const stored =
             (await this._host.storage.get<Array<{ rootPath: string; storePath: string }>>(
@@ -239,6 +244,9 @@ export class JjRepositoryManager implements HostDisposable {
             try {
                 const stats = await this.fs.stat(item.rootPath);
                 if (!stats.isDirectory()) {
+                    continue;
+                }
+                if (await this.isProjectUntrackedPath(item.rootPath)) {
                     continue;
                 }
 
@@ -295,6 +303,7 @@ export class JjRepositoryManager implements HostDisposable {
         const seenRoots = new Set<string>();
 
         // 1. Resolve ignore list absolute paths
+        await this.reloadProjectConfigs();
         this.updateIgnoredPaths();
 
         // Clean up _closingPaths for folders that are no longer in the workspace
@@ -478,6 +487,7 @@ export class JjRepositoryManager implements HostDisposable {
         this.sortRepositories();
         this.syncRepositoryFocus();
         this.persistRepositories();
+        await this.syncProjectConfigs(newRepos.map((repo) => repo.rootUri.fsPath));
 
         for (const repo of toDispose) {
             await repo.dispose();
@@ -656,6 +666,7 @@ export class JjRepositoryManager implements HostDisposable {
         if (this._disposed) {
             return undefined;
         }
+        await this.ensureProjectConfigsLoaded();
 
         if (!(await this.isUriInWorkspaceFolder(uri))) {
             return undefined;
@@ -846,7 +857,11 @@ export class JjRepositoryManager implements HostDisposable {
                 return undefined;
             }
             const normalizedRoot = this.normalizePath(realRoot);
-            if (this._ignoredAbsolutePaths.has(normalizedRoot) || this._closingPaths.has(normalizedRoot)) {
+            if (
+                this._ignoredAbsolutePaths.has(normalizedRoot) ||
+                this._closingPaths.has(normalizedRoot) ||
+                this._projectUntrackedPaths.has(normalizedRoot)
+            ) {
                 return undefined;
             }
 
@@ -1078,6 +1093,156 @@ export class JjRepositoryManager implements HostDisposable {
                 this._ignoredAbsolutePaths.add(this.normalizePath(abs));
             }
         }
+    }
+
+    /**
+     * Reloads `<root>/.jvl/jvl-config.json` for every workspace folder and rebuilds the set of
+     * repositories marked untracked (`false`).
+     */
+    async reloadProjectConfigs(): Promise<void> {
+        if (this._disposed) {
+            return;
+        }
+        const folders = this._host.workspace.workspaceFolders || [];
+        const untracked = new Set<string>();
+        for (const folder of folders) {
+            const config = await readJvlConfig(this.fs, folder.uri.fsPath, this._outputChannel);
+            for (const [relativePath, tracked] of Object.entries(config[JVL_TRACK_REPO_KEY])) {
+                if (tracked) {
+                    continue;
+                }
+                const abs = path.join(folder.uri.fsPath, relativePath);
+                try {
+                    const real = await this.fs.realpath(abs);
+                    untracked.add(this.normalizePath(real));
+                } catch {
+                    untracked.add(this.normalizePath(abs));
+                }
+            }
+        }
+        this._projectUntrackedPaths.clear();
+        for (const normalized of untracked) {
+            this._projectUntrackedPaths.add(normalized);
+        }
+        this._projectConfigsLoaded = true;
+    }
+
+    private async ensureProjectConfigsLoaded(): Promise<void> {
+        if (!this._projectConfigsLoaded) {
+            await this.reloadProjectConfigs();
+        }
+    }
+
+    private async isProjectUntrackedPath(rootPath: string): Promise<boolean> {
+        if (this._projectUntrackedPaths.size === 0) {
+            return false;
+        }
+        try {
+            const real = await this.fs.realpath(rootPath);
+            return this._projectUntrackedPaths.has(this.normalizePath(real));
+        } catch {
+            return this._projectUntrackedPaths.has(this.normalizePath(rootPath));
+        }
+    }
+
+    private findWorkspaceFolderForRepo(repoRoot: string): HostWorkspaceFolder | undefined {
+        let best: HostWorkspaceFolder | undefined;
+        for (const folder of this._host.workspace.workspaceFolders || []) {
+            if (getRelativeRepoPath(folder.uri.fsPath, repoRoot) !== undefined) {
+                if (!best || folder.uri.fsPath.length > best.uri.fsPath.length) {
+                    best = folder;
+                }
+            }
+        }
+        return best;
+    }
+
+    private async syncProjectConfigs(discoveredRoots: readonly string[]): Promise<void> {
+        const folders = this._host.workspace.workspaceFolders || [];
+        if (folders.length === 0) {
+            return;
+        }
+        const discoveredByFolder = new Map<string, string[]>();
+        for (const folder of folders) {
+            discoveredByFolder.set(folder.uri.fsPath, []);
+        }
+        for (const repoRoot of discoveredRoots) {
+            let bestFolder: HostWorkspaceFolder | undefined;
+            let bestRelative: string | undefined;
+            for (const folder of folders) {
+                const relative = getRelativeRepoPath(folder.uri.fsPath, repoRoot);
+                if (
+                    relative !== undefined &&
+                    (!bestFolder || folder.uri.fsPath.length > bestFolder.uri.fsPath.length)
+                ) {
+                    bestFolder = folder;
+                    bestRelative = relative;
+                }
+            }
+            if (bestFolder && bestRelative) {
+                discoveredByFolder.get(bestFolder.uri.fsPath)?.push(bestRelative);
+            }
+        }
+        for (const folder of folders) {
+            try {
+                await syncJvlConfig(
+                    this.fs,
+                    folder.uri.fsPath,
+                    discoveredByFolder.get(folder.uri.fsPath) ?? [],
+                    this._outputChannel,
+                );
+            } catch (err: unknown) {
+                this._outputChannel.warn(
+                    `[RepositoryManager] Failed to sync .jvl config in ${folder.uri.fsPath}: ${toError(err).message}`,
+                );
+            }
+        }
+    }
+
+    /**
+     * Hides a repository from the Repositories view and records `false` in the workspace
+     * folder's `.jvl/jvl-config.json`, so the choice survives rescans and restarts.
+     */
+    async untrackRepository(rootPath: string): Promise<boolean> {
+        if (this._disposed) {
+            return false;
+        }
+        const repo = this._repositories.find((r) => this.isSamePath(r.rootUri.fsPath, rootPath));
+        const targetRoot = repo?.rootUri.fsPath ?? rootPath;
+        const folder = this.findWorkspaceFolderForRepo(targetRoot);
+        if (!folder) {
+            return false;
+        }
+        const relativePath = getRelativeRepoPath(folder.uri.fsPath, targetRoot);
+        if (!relativePath) {
+            return false;
+        }
+
+        const config = await readJvlConfig(this.fs, folder.uri.fsPath, this._outputChannel);
+        config[JVL_TRACK_REPO_KEY][relativePath] = false;
+        await writeJvlConfig(this.fs, folder.uri.fsPath, config);
+        this._projectConfigsLoaded = true;
+        try {
+            const real = await this.fs.realpath(targetRoot);
+            this._projectUntrackedPaths.add(this.normalizePath(real));
+        } catch {
+            this._projectUntrackedPaths.add(this.normalizePath(targetRoot));
+        }
+
+        if (repo) {
+            const index = this._repositories.indexOf(repo);
+            if (index !== -1) {
+                this._repositories.splice(index, 1);
+            }
+            this.persistRepositories();
+            await repo.dispose();
+            this.fireEvent(this._onDidCloseRepository, repo);
+            this.fireEvent(this._onDidChangeRepositories, this._repositories);
+            if (this._focusedRepository && this.isSamePath(this._focusedRepository.rootUri.fsPath, targetRoot)) {
+                this.setFocusedRepository(this._repositories[0]);
+            }
+        }
+        return true;
     }
 
     /**
