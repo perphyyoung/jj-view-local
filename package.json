@@ -3,13 +3,13 @@
     "publisher": "perphyyoung",
     "displayName": "JJ View Local (unofficial fork)",
     "description": "Local-first fork of JJ View: Jujutsu (jj) version control in VS Code, fully offline by default.",
-    "version": "3.4.8",
+    "version": "3.4.9",
     "packageManager": "pnpm@12.18.0",
     "license": "Apache-2.0",
     "author": "perphyyoung",
     "repository": {
         "type": "git",
-        "url": "https://github.com/perphyyoung/jj-view"
+        "url": "https://github.com/perphyyoung/jj-view-local"
     },
     "icon": "media/icon.png",
     "engines": {
